@@ -185,9 +185,27 @@ def connect_card(store, target):
     if (branch != "main" and re.fullmatch(r"[A-Za-z0-9._/-]+", branch)
             and not re.search("token|password|secret|gh[pousr]_|github_pat_|glpat-", branch, re.I)):
         command += " --branch " + shlex.quote(branch)
-    return dict(target=target, storage_backend=backend, repo_url=url, init_command=command,
+    card = dict(target=target, storage_backend=backend, repo_url=url, init_command=command,
                 instructions=["安装 Open WealthOS 并用 Git 凭据管理器授权私有仓库",
                               "仅在 Git 后端执行接入命令，其他后端须先绑定私有仓库",
                               "进入工作区运行 fin check 和 fin onboard status",
                               "写前 fin remote pull，核对 fin stage preview 后提交，最后 fin remote push"],
                 local_init="fin init ./wealth-data --set-default")
+    if backend == "feishu" or "feishu_mirror" in store.settings["view_adapters"]:
+        from .feishu_sync import config
+        cfg = config(store)
+        primary = backend == "feishu"
+        mode = "primary" if primary else "mirror"
+        card.update(feishu_mode=mode, transport=cfg["transport"])
+        if primary or backend != "git":
+            card.update(repo_url=None, init_command=card["local_init"], instructions=[])
+        card["instructions"].extend([
+            "手机豆包等 Agent 仅访问本人授权的个人飞书空间，勿将凭据粘贴到聊天。",
+            "在执行端安装 lark-cli 并运行 lark-cli auth login，使用 --as user。" if cfg["transport"] == "lark_cli"
+            else "在执行端设置 FEISHU_APP_ID、FEISHU_APP_SECRET 并授权个人空间。",
+            f'fin feishu bind --mode {mode} --transport {cfg["transport"]} --space-type personal --base-url <PRIVATE_BASE_URL>',
+            "运行 fin feishu doctor，确认成员、账户、列名和表映射。",
+            "写前 fin feishu pull，运行 fin check，写后 fin build 和 fin feishu push。" if primary
+            else "飞书为只读投影，主账本更新后执行 fin build 和 fin feishu push，禁止从镜像回写。",
+        ])
+    return card

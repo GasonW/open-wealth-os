@@ -11,6 +11,9 @@ import ssl
 import subprocess
 import sys
 import zipfile
+import urllib.parse
+import urllib.request
+from http.client import HTTPException
 
 from .events import refresh_events
 from .i18n import asset_display
@@ -45,18 +48,27 @@ def send_macos_notification(title: str, message: str, *, subtitle: str = "") -> 
         return False
 
 
-def send_email_alert(subject, body, *, recipients=None):
-    sender = os.getenv("WEALTH_OS_SMTP_USER")
-    host = os.getenv("WEALTH_OS_SMTP_HOST")
-    secret = os.getenv("WEALTH_OS_SMTP_PASSWORD")
-    recipients = recipients or [s.strip() for s in os.getenv("WEALTH_OS_RECIPIENTS", "").split(",") if s.strip()]
+def setting(cfg, field, default=""):
+    if cfg.get(field + "_env"):
+        return os.getenv(cfg[field + "_env"], "")
+    return cfg.get(field, default)
+
+
+def send_email_alert(subject, body, *, recipients=None, config=None):
+    cfg = config or {}
+    sender = setting(cfg, "user", os.getenv("WEALTH_OS_SMTP_USER"))
+    host = setting(cfg, "host", os.getenv("WEALTH_OS_SMTP_HOST"))
+    secret = setting(cfg, "password", os.getenv("WEALTH_OS_SMTP_PASSWORD"))
+    recipients = recipients or setting(cfg, "recipients", os.getenv("WEALTH_OS_RECIPIENTS", ""))
+    if isinstance(recipients, str):
+        recipients = [s.strip() for s in recipients.split(",") if s.strip()]
     if not all((sender, host, secret, recipients)):
         return {"sent": False, "errors": ["未配置邮件通知"]}
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = subject, sender, ", ".join(recipients)
     msg.set_content(body)
     try:
-        with smtplib.SMTP_SSL(host, int(os.getenv("WEALTH_OS_SMTP_PORT", "465")),
+        with smtplib.SMTP_SSL(host, int(setting(cfg, "port", os.getenv("WEALTH_OS_SMTP_PORT", "465"))),
                               context=ssl.create_default_context(), timeout=20) as smtp:
             smtp.login(sender, secret)
             failures = smtp.send_message(msg)
@@ -253,3 +265,66 @@ def run_watch(
         "通知投递": delivery,
         "看板告警": build_res.get("同步告警", []) + warnings,
     }
+
+
+def webhook(cfg, title, body):
+    url = setting(cfg, "url", os.getenv("WEALTH_OS_WEBHOOK_URL", ""))
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or not host:
+        return False
+    provider = cfg.get("provider", cfg.get("type", "auto"))
+    if provider == "auto":
+        provider = {"open.feishu.cn": "feishu", "open.larksuite.com": "feishu",
+                    "qyapi.weixin.qq.com": "wecom", "api.day.app": "bark",
+                    "api.telegram.org": "telegram"}.get(host, "generic")
+    message = f"{title}\n{body}"
+    payload = {
+        "feishu": {"msg_type": "text", "content": {"text": message}},
+        "wecom": {"msgtype": "text", "text": {"content": message}},
+        "telegram": {"chat_id": setting(cfg, "chat_id"), "text": message},
+        "bark": {"title": title, "body": body},
+        "generic": {"title": title, "text": body},
+    }[provider]
+    req = urllib.request.Request(url, json.dumps(payload, ensure_ascii=False).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as res:
+        if not 200 <= res.status < 300:
+            return False
+        raw = res.read()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return provider == "generic"
+    if provider == "generic":
+        return not isinstance(data, dict) or (data.get("ok") is not False and data.get("success") is not False
+                                              and data.get("code", 0) in (0, 200))
+    if not isinstance(data, dict):
+        return False
+    return {"feishu": data.get("code", data.get("StatusCode")) == 0,
+            "wecom": data.get("errcode") == 0, "bark": data.get("code") == 200,
+            "telegram": data.get("ok") is True}[provider]
+
+
+def local_report(path, body):
+    atomic_write(path, body)
+    return path.is_file()
+
+
+CHANNELS = {
+    "local": lambda cfg, title, body, path: local_report(path, body),
+    "macos_notification": lambda cfg, title, body, path: send_macos_notification(title, body[:180]),
+    "webhook": lambda cfg, title, body, path: webhook(cfg, title, body),
+    "smtp": lambda cfg, title, body, path: send_email_alert(title, body, config=cfg)["sent"],
+}
+
+
+def deliver(store, channel, title, body, path):
+    try:
+        cfg = store.config("integrations.local").get(channel, {}) if channel in ("smtp", "webhook") else {}
+        if CHANNELS[channel](cfg, title, body, path):
+            return {"sent": True}
+        return {"sent": False, "error": "未配置或通道未确认投递"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException, smtplib.SMTPException) as exc:
+        # Exception text may contain webhook secrets, message contents or credentials.
+        return {"sent": False, "error": type(exc).__name__}

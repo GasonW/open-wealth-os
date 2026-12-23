@@ -109,7 +109,7 @@ fin config show
 fin onboard complete profile_and_sync
 ```
 
-账户与成员 ID 可以用位置参数或 `--id`。保险使用登记的成员 ID。账户完整参数见 `fin account add --help`。列表用逗号或空格分隔。宽基和启用模块按整组替换。目标资产配置用合计为 1 的比例，单股上限用百分数。现金月数与配置比例写入 `cashflow_policy.json`，其余家庭偏好写入 `household.json`。雇主与相关性说明分别用 `--employer` 和 `--correlation-guard`。可设置 `--storage-backend local|git|feishu` 和 `--view-adapters feishu_mirror,obsidian`。飞书和展示适配器选项仅保存偏好，实际 Git 接入和外部笔记桥接需另外配置。
+账户与成员 ID 可以用位置参数或 `--id`。保险使用登记的成员 ID。账户完整参数见 `fin account add --help`。列表用逗号或空格分隔。宽基和启用模块按整组替换。目标资产配置用合计为 1 的比例，单股上限用百分数。现金月数与配置比例写入 `cashflow_policy.json`，其余家庭偏好写入 `household.json`。雇主与相关性说明分别用 `--employer` 和 `--correlation-guard`。可设置 `--storage-backend local|git|feishu` 和 `--view-adapters feishu_mirror,obsidian`。后端偏好与实际授权分开配置。通过下文的 fin feishu bind 绑定个人飞书空间。
 
 `fin onboard status` 同步本机 `state/onboarding.json` 和 `vault/00_上手引导_Checklist.md`。成员、模块或后端变更后需重新确认。账户、有效资产、首版看板及无阻断体检按实际数据自动核验。可执行 `fin onboard complete accounts` 等命令主动核验，未满足条件时返回 blocked。仅最后两步可跳过。
 
@@ -162,3 +162,67 @@ fin check
 ```
 
 默认手动同步，`init-git --auto-push` 开启写后同步。支持自选分支，远端有多个分支时接入可传 `--branch`。写前先拉取，合并冲突会中止变基并保留本地提交。追踪的原件、凭据、本机状态和符号链接会阻断同步。接入卡支持 doubao、claude、codex、t3、generic，本机路径或含凭据地址仅显示占位符。只在可信设备接入，私有 Git 仍会保存明文财务数据和提交历史。
+
+
+## 多周期巡检
+
+新工作区从 [默认巡检配置](templates/workspace/config/patrol.json) 启用日、周、月、年四个周期，默认只在本地生成报告。旧版上手设置中的单一频率仍生效。使用 `fin onboard complete patrol_and_connect --patrol weekly` 会切换到仅每周运行，`off` 关闭全部周期。多周期设置用下面的命令。
+
+```sh
+fin patrol show
+fin patrol configure --daily --daily-times 09:30,16:35 --weekly --weekly-weekday 1 --weekly-time 09:00
+fin patrol configure --monthly --monthly-day-of-month 2 --annual --annual-month 1 --annual-day 3
+fin patrol configure --single-stock-max-pct 20 --policy-renewal-advance-days 30,14 --min-cash-buffer-months 6
+fin patrol configure --clear-prompts weekly --add-prompt weekly "本周净资产变化的主要原因是什么？"
+fin patrol preview --cadence all --through 2026-12-23
+fin patrol run --cadence due --dry-run
+fin patrol run --due
+fin patrol run --cadence weekly --no-notify
+fin patrol ack --cadence weekly --period 2026-W52
+```
+
+- `--enabled-domains` 整组替换域，`--no-daily` 等开关只关对应周期。巡检按家庭模块过滤。单股按已完整估值的证券市值占比计算，剔除宽基标的。回撤相对本地历史报价峰值，日变动比较当天与前一个报价日。配置偏离按百分点计算。收支从本周期首日累计至截止日，缺汇率单列。
+- 调度使用机器本地时间，周一为 1，月末不存在的日期取当月最后一天。显式 `--through` 按该日结束计算。`--due` 补跑当前已到期的周期，并重试此前未投递报告。指定周期可以提前运行。预览和试运行不写文件、不发送、不确认。静态复盘问题仅附在报告中，运行时不调用模型，不刷新行情，不改账本。
+- 报告写入 `reports/patrol/<cadence>_<period>.md`。日报无信号时只记录求值，不发送。每个工作区的 `state/patrol_state.json` 按周期、期间、规则和渠道记回执。纯本地模式以落盘为准。配置外部渠道后，至少一个外部渠道成功才算送达，失败的渠道单独重试。`--no-notify` 会留下待投递记录，后续计划任务可发送。`ack` 单独记已读，不能替代投递回执。`status` 与 `check` 只显示周月年待办，保持原账本健康判定。
+
+### 通知与调度
+
+将以下结构放入工作区私有的 `config/integrations.local.json`。此文件由工作区 Git 忽略。不要把机器人地址、口令或令牌放在巡检配置、命令历史或共享仓库里。后台进程也需能读取引用的环境变量。通知可能包含私人财务数据，请先核对收件人。
+
+```json
+{
+  "webhook": {"provider": "auto", "url_env": "WEALTH_OS_WEBHOOK_URL"},
+  "smtp": {"host_env": "WEALTH_OS_SMTP_HOST", "user_env": "WEALTH_OS_SMTP_USER", "password_env": "WEALTH_OS_SMTP_PASSWORD", "recipients_env": "WEALTH_OS_RECIPIENTS", "port": 465}
+}
+```
+
+Webhook 用 HTTPS。可显式选择 `feishu`、`wecom`、`bark`、`telegram` 或 `generic`，Telegram 另设 `chat_id_env`，地址指向 sendMessage。SMTP 使用 SSL，收件人用逗号分隔。用 `fin patrol configure --channels local,macos_notification,webhook,smtp` 选择通道。`fin patrol test-notify --channel webhook` 会实际发送测试消息，不消费业务状态。
+
+```sh
+fin schedule install --dry-run
+fin schedule install
+fin schedule status
+fin schedule uninstall --dry-run
+fin schedule uninstall
+```
+
+安装器每分钟唤起一次到期检查，按工作区绝对路径区分 LaunchAgent 或 crontab 标记块。移动工作区前先卸载旧任务。macOS 的桌面、下载、文稿及 iCloud 目录可能受 TCC 限制，建议将数据目录放在 `~/WealthData`。预演不会调用系统调度服务。
+
+## 飞书个人空间
+
+仅在个人空间使用，严禁将私人资产同步至公司组织空间。优先使用 [官方 lark-cli](https://github.com/larksuite/cli) 并执行 `lark-cli auth login`。同步调用使用 `--as user`。运行以下示例前先在本机设置个人空间的链接和目录变量。
+
+```sh
+fin feishu doctor
+fin feishu bind --mode mirror --base-url "$BASE_URL" --folder-token "$FOLDER_TOKEN" --space-type personal
+fin feishu push --tables accounts,expenses --dry-run
+fin build
+fin feishu push
+fin feishu push --dashboard-only
+fin connect-card --target doubao
+```
+
+- 默认将模式、空间、Base、表映射和看板标识保存在本机集成文件的 `feishu` 对象中。仅在明确愿意共享这些标识的私有工作区使用 `--shared-config` 写入 `config/feishu.json`。已有本机配置优先。`--table expenses=TABLE_ID` 可重复指定，未映射时按同名表发现。仅绑定目录且尚无 Base 时，首次推送用 CLI 导入首张 CSV 创建 Base。已有 Base 缺表时自动创建文本列。看板首次上传保存文件标识，后续覆盖同一文件。
+- 白名单包括 accounts、opening_balances、asset_snapshots、wealth_holdings、trades、cashflows、fund_cashflows、expenses、insurance_policies 和 pending_reconciliations。accounts 使用 id 和 metadata_json，其余表沿用 CSV 表头。使用文本列保留证券代码前导零和十进制精度。推送按业务 id 新增或更新，保留仅远端存在的记录。全量推送前检查合并后的行数。单表达到 1500 行预警，超过 2000 行阻断。确有更高配额时可用 `--feishu-plan pro` 将保护线调整至 20000 行。
+- 镜像模式以本地或 Git 为准。飞书主后端使用 `fin feishu bind --mode primary`，写前执行 `fin feishu pull`，写后执行 `fin build` 和 `fin feishu push`。拉取会在同一事务内替换所选表，请先保存本地未同步内容。空表覆盖非空本地数据需显式指定 `--allow-empty`。同步的 `--dry-run` 只列本地范围、行数和传输方式，不联网验证远端内容。家庭成员、资产配置、行情、基准、公司事件与原始附件不随业务表传输。
+- 可选 `--transport openapi`，用环境变量 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET` 访问已向应用授权的 Base。缺少 CLI 且两项环境变量齐全时也会走该路径。OpenAPI 使用 Base 直链或 `--base-token`，每批最多 500 行，遇到 429 有限退避。诊断与接入卡不输出个人表格令牌。

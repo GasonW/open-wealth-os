@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import remote_sync, workspace
+from . import remote_sync, workspace, patrol, feishu_sync, scheduler
 from .accounts import KINDS, MODES
 from .cloud import pre_pull, post_write_sync
 from .diagnose import diagnose
@@ -12,13 +12,16 @@ from .onboarding import STEPS, onboard
 from .staging import stage
 from .storage import MARKETS, iso_date, resolve_workspace
 
-COMMANDS = {"member", "account", "asset", "config", "onboard", "stage", "diagnose", "remote", "connect-card"}
+EXTENSIONS = {"patrol": patrol, "schedule": scheduler, "feishu": feishu_sync}
+COMMANDS = {*EXTENSIONS, "member", "account", "asset", "config", "onboard", "stage", "diagnose", "remote", "connect-card"}
 
 
 def register(cmd):
     def group(key):
         return cmd.add_parser(key).add_subparsers(dest="operation", required=True)
 
+    for name, module in EXTENSIONS.items():
+        module.register(group(name))
     init = cmd.add_parser("init")
     init.add_argument("dir", type=Path)
     init.add_argument("--set-default", action="store_true")
@@ -72,7 +75,7 @@ def register(cmd):
     ob.add_parser("skip").add_argument("step", choices=STEPS)
     done = ob.add_parser("complete")
     done.add_argument("step", choices=STEPS)
-    done.add_argument("--patrol", choices=["daily", "weekly", "monthly", "off"])
+    done.add_argument("--patrol", choices=["daily", "weekly", "monthly", "annual", "off"])
     done.add_argument("--connect-via", choices=["local", "git", "feishu", "generic", "doubao", "claude", "codex", "t3"])
     batch = group("stage")
     batch.add_parser("create").add_argument("--file", type=Path)
@@ -113,6 +116,8 @@ def bootstrap(args):
 
 def dispatch(store, args, mode):
     key, op = args.command, getattr(args, "operation", None)
+    if key in EXTENSIONS:
+        return EXTENSIONS[key].dispatch(store, args)
     if key == "diagnose":
         return diagnose(store, args.through)
     if key == "connect-card":

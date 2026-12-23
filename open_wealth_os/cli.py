@@ -682,7 +682,9 @@ def _run_cli(args):
     try:
         result = commands.bootstrap(args)
         if result is None:
-            store = Store(args.workspace, vault=args.vault)
+            readonly = (args.command in {"status", "check", "patrol", "schedule", "feishu"} and
+                        not (args.command == "feishu" and args.operation == "pull" and not args.dry_run))
+            store = Store(args.workspace, vault=args.vault, readonly=readonly)
             with store.lock(timeout=20):
                 store.reload_config()
                 result = run(store, args)

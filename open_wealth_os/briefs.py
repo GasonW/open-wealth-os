@@ -157,7 +157,7 @@ def status(store, through):
         "系统健康": gate["健康状态"],
         "阻断项": [item["说明"] for item in gate["阻断项"]],
         "需立即关注": [f'{item["类别"]} · {item["说明"]}' for item in gate["需关注项"]],
-        "建议下一步": gate["建议下一步"][:4],
+        "建议下一步": [cmd for i, cmd in enumerate(gate["建议下一步"]) if i < 4 or cmd.startswith("fin patrol ")],
         "家庭参考净资产": {
             **{k: plain_number(household[field]) for k, field in
                (("净资产", "total_cny"), ("已核验", "verified_cny"), ("待核", "provisional_cny"))},

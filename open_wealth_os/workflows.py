@@ -177,13 +177,19 @@ def health_gate(store, through: str | date | None = None) -> dict:
             attention.append({"类别": "分红已公告", "说明": f"{len(announced)} 笔已公告待除息公司行动"})
 
     attention.extend(closeouts)
-
+    # Delivery reminders are independent of ledger health.
     state = "BLOCKED" if blockers else ("WARN" if attention else "OK")
+    from .patrol import overdue
+    for label in overdue(store, today):
+        attention.append({"类别": "巡检逾期", "说明": f"{label} 到期未完成，请运行 fin patrol run --cadence due"})
+        add_action("fin patrol run --cadence due")
+
     return {
         "截至": day_str,
         "健康状态": state,
         "阻断项": blockers,
         "需关注项": attention,
+        "需立即关注": attention,
         "建议下一步": next_actions,
         "摘要计数": {
             "阻断总数": len(blockers),

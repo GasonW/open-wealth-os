@@ -217,7 +217,8 @@ def resolve_workspace(workspace=None):
 
 
 class Store:
-    def __init__(self, root=None, vault=None, *, _inherited_lock=None):
+    def __init__(self, root=None, vault=None, *, _inherited_lock=None, readonly=False):
+        self.readonly = readonly
         self.root = resolve_workspace(root)
         if not (self.root / "config").is_dir():
             raise FinanceError("工作区缺少 config 目录，请先复制空白模板")
@@ -238,7 +239,8 @@ class Store:
             path = self.root / path
         self.vault = path.resolve() if path.is_dir() else local
         self.mirror_vault = local if self.vault != local else None
-        local.mkdir(exist_ok=True)
+        if not readonly:
+            local.mkdir(exist_ok=True)
 
     def reload_config(self):
         from .accounts import household, normalize_accounts
@@ -303,12 +305,22 @@ class Store:
                     time.sleep(0.05)
             self._lock_fd = descriptor
             self._owner = threading.get_ident()
-            self._recover()
+            if self.readonly and self.journal.exists():
+                raise FinanceError("有待恢复的事务，请先正常打开工作区")
+            if not self.readonly:
+                self._recover()
             yield
         finally:
             if self._lock_fd == descriptor:
                 self._lock_fd = self._owner = None
             os.close(descriptor)
+
+    def _transaction_file(self, name):
+        if name == "accounts":
+            return self.root / "config/accounts.json", ".tx-backup/accounts.json"
+        if name not in FIELDS:
+            raise FinanceError(f"未知账本表 {name}")
+        return self.root / "ledger" / f"{name}.csv", f".tx-backup/{name}.csv"
 
     def _recover(self):
         if not self.journal.exists():
@@ -317,10 +329,10 @@ class Store:
         if tx["status"] not in {"prepared", "committed"}:
             raise FinanceError("事务日志状态异常")
         for name, backup in tx["files"].items():
-            if name not in FIELDS or backup not in (None, f".tx-backup/{name}.csv"):
+            path, expected = self._transaction_file(name)
+            if backup not in (None, expected):
                 raise FinanceError("事务日志路径异常")
             if tx["status"] == "prepared":
-                path = self.root / "ledger" / f"{name}.csv"
                 if backup is None:
                     path.unlink(missing_ok=True)
                     if path.parent.exists():
@@ -339,11 +351,13 @@ class Store:
         self._cleanup()
 
     def _cleanup(self):
-        for name in FIELDS:
-            (self.state / ".tx-backup" / f"{name}.csv").unlink(missing_ok=True)
+        for name in (*FIELDS, "accounts"):
+            (self.state / self._transaction_file(name)[1]).unlink(missing_ok=True)
 
     @contextmanager
     def transaction(self, *names, batch=None):
+        if self.readonly:
+            raise FinanceError("只读账本不可启动写事务")
         with self.lock(timeout=20):
             if self._transaction is not None:
                 raise FinanceError("不支持嵌套事务")
@@ -351,10 +365,8 @@ class Store:
             self.state.mkdir(exist_ok=True)
             sync_directory(self.root)
             for name in dict.fromkeys(names):
-                if name not in FIELDS:
-                    raise FinanceError(f"未知账本表 {name}")
-                path = self.root / "ledger" / f"{name}.csv"
-                files[name] = f".tx-backup/{name}.csv" if path.exists() else None
+                path, backup = self._transaction_file(name)
+                files[name] = backup if path.exists() else None
                 if files[name]:
                     atomic_write(self.state / files[name], path.read_bytes())
             atomic_write(self.journal, json.dumps(dict(status="prepared", files=files)))
@@ -388,6 +400,8 @@ class Store:
         return [complete(name, **r) for r in rows]
 
     def write(self, name, rows):
+        if self.readonly:
+            raise FinanceError("只读账本不可写入")
         if name not in FIELDS:
             raise FinanceError(f"未知账本表 {name}")
         if self._transaction is not None and name not in self._transaction:

@@ -1,1 +1,24 @@
-{}
+{
+  "enabled_domains": ["portfolio_risk", "stock_watchpoints", "data_freshness", "cashflow_budget", "insurance_renewal", "reconcile_audit"],
+  "rules": {
+    "single_stock_max_pct": 20,
+    "allocation_drift_pct": 10,
+    "holding_drawdown_alert_pct": 25,
+    "daily_price_move_pct": 8,
+    "weekly_networth_anomaly_pct": 5,
+    "min_cash_buffer_months": 6,
+    "policy_renewal_advance_days": [30, 14]
+  },
+  "schedules": {
+    "daily": {"enabled": true, "times": ["09:30", "16:35"]},
+    "weekly": {"enabled": true, "weekday": 1, "time": "09:00"},
+    "monthly": {"enabled": true, "day_of_month": 2, "time": "09:30"},
+    "annual": {"enabled": true, "month": 1, "day": 3, "time": "10:00"}
+  },
+  "channels": ["local"],
+  "review_prompts": {
+    "weekly": ["本周净资产变化来自市场波动还是资金进出？"],
+    "monthly": ["本月支出与储蓄目标有哪些偏差？"],
+    "annual": ["家庭目标和风险承受能力有何变化？"]
+  }
+}

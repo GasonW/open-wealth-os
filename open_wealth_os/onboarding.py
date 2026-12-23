@@ -83,7 +83,11 @@ def onboard(store, operation="status", step=None, *, patrol=None, connect_via=No
     patrol_cfg = store.config("patrol")
     if operation == "complete" and step == "patrol_and_connect":
         if patrol:
+            from .patrol import configuration
+            patrol_cfg = configuration(store)
             patrol_cfg["frequency"] = patrol
+            for name, schedule in patrol_cfg["schedules"].items():
+                schedule["enabled"] = name == patrol
         if connect_via:
             patrol_cfg["connect_via"] = connect_via
         if patrol or connect_via:
@@ -115,7 +119,7 @@ def onboard(store, operation="status", step=None, *, patrol=None, connect_via=No
     if (not prefs["benchmarks"] or not prefs["target_allocation"] or prefs["target_cash_buffer_months"] is None
             or decimal(prefs["target_cash_buffer_months"]) < 0 or not 0 < decimal(prefs["single_stock_max_pct"]) <= 100):
         reasons["preferences"] = "请配置宽基、集中度、安全垫和目标比例"
-    if (patrol_cfg.get("frequency") not in {"daily", "weekly", "monthly", "off"}
+    if (patrol_cfg.get("frequency") not in {"daily", "weekly", "monthly", "annual", "off"}
             or not patrol_cfg.get("connect_via")):
         reasons["patrol_and_connect"] = "请指定 --patrol 与 --connect-via"
     if operation == "complete" and step not in reasons and step in options:
