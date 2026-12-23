@@ -111,6 +111,9 @@ def cashflow_review(store, month=None, today=None):
     securities = assets["宽基指数"] + assets["个股"]
     total = cash + securities
     targets = {k: decimal(v) for k, v in policy["target_allocation"].items()}
+    targets.setdefault("现金与货基", targets.get("现金货币", ZERO))
+    targets.setdefault("个股", targets.get("个股权益", ZERO))
+    targets.setdefault("宽基指数", ZERO)
     known_allocation = bool(total and cash_rows and not missing_cash and not missing_securities)
     weights = {k: v / total if known_allocation else None for k, v in assets.items()}
     allocation = {k: {"金额_CNY": money(v), "占可配置资产": weights[k], "目标": targets[k],

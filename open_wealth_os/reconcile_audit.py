@@ -39,9 +39,13 @@ def cash_conservation(trades, flows, snapshots, through, opening_balances=None, 
     for row in flows:
         flow_book[row["account_id"], row["currency"]].append(row)
 
+    funded_accounts = starts.keys() | {r["account_id"] for records in (trades, flows) for r in records}
     output = []
     for (account, currency), rows in sorted(observations.items()):
         day = max(row["date"] for row in rows)
+        # No opening or settled history exists to compare a first screenshot against.
+        if store and account not in funded_accounts:
+            continue
         # Combine balances observed on the same day, keeping the latest row per type.
         snapshot = {row["type"]: row for row in sorted(rows, key=lambda r: r["id"])
                     if row["date"] == day}

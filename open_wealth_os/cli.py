@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
+from . import commands
 from .briefs import context, dictionary, redteam, status
 from .cashflow_review import cashflow_review
 from .cloud import cloud_sync, post_write_sync, pre_pull
@@ -42,7 +43,7 @@ def _add_push_flags(sub):
     group = sub.add_mutually_exclusive_group()
     group.add_argument(
         "--push", "--sync", dest="push", action="store_const", const=True, default=None,
-        help="工作区启用 Git 同步后，写入并推送到 origin/main",
+        help="工作区启用 Git 同步后，写入并推送到配置的分支",
     )
     group.add_argument(
         "--no-push", "--no-sync", dest="push", action="store_const", const=False,
@@ -66,6 +67,7 @@ def parser():
     p.add_argument("--workspace", type=Path)
     p.add_argument("--vault",type=Path,help="使用指定的 Obsidian 个人财务目录")
     cmd=p.add_subparsers(dest="command",required=True)
+    commands.register(cmd)
     context=cmd.add_parser("context")
     context.add_argument("--ticker")
     context.add_argument("--full", action="store_true")
@@ -309,6 +311,8 @@ def _rebuild_for_months(store, today, dates):
 
 def run(store,args):
     command=args.command
+    if command in commands.COMMANDS:
+        return commands.dispatch(store, args, _resolve_push_mode(args))
     today=date.today()
     if command == "event":
         if args.operation == "refresh":
@@ -676,13 +680,16 @@ def main():
 
 def _run_cli(args):
     try:
-        store = Store(args.workspace, vault=args.vault)
-        with store.lock(timeout=20):
-            result = run(store, args)
+        result = commands.bootstrap(args)
+        if result is None:
+            store = Store(args.workspace, vault=args.vault)
+            with store.lock(timeout=20):
+                store.reload_config()
+                result = run(store, args)
         compact = args.command in {"status", "dict", "redteam", "context"} and not getattr(args, "full", False)
         print(json.dumps(result, ensure_ascii=False, default=str, indent=None if compact else 2,
                          separators=(",", ":") if compact else None))
-        return int(bool(result.get("文件待核验")))
+        return int(bool(result.get("文件待核验") or result.get("status") == "blocked" or result.get("build_error")))
     except (FinanceError,OSError,ValueError) as exc:
         print(f"错误：{exc}",file=sys.stderr)
         return 2

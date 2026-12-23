@@ -293,7 +293,7 @@ def return_attribution(store, trades, actions, flows, snapshots, market, through
     }
 
 
-def annual_performance(store, trades, actions, flows, snapshots, market, through):
+def annual_performance(store, trades, actions, flows, snapshots, market, through, *, diagnostics=False):
     """Build the annual stock series and cumulative stock, fund and combined summaries."""
     through_day = iso_date(through)
     initial, trades, flows, snapshots = increments(store, through, trades, flows, snapshots)
@@ -423,7 +423,7 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
                         changed=stock_changed or fund_changed,
                         estimated=any(x["data_status"] == "estimated" for x in (stock, fund)))
     stock_start = min((day for day, _ in stock_flows + stock_missing), default=None)
-    return {
+    result = {
         "through": through, "years": years, "data_status": combined["data_status"], "reason": combined["reason"],
         "summaries": {"股票": stock, "基金": fund, "全家庭合并": combined},
         "benchmarks": benchmark_comparison(
@@ -433,3 +433,19 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
             store, trades, actions, flows, snapshots, market, through_day, years, stock, stock_start,
         ),
     }
+    if diagnostics:
+        portfolio_flows = sorted(stock_flows + fund_flows)
+        comparison = result["benchmarks"]
+        twr = result["attribution"]["twr_annualized"]
+        method = "年度 Modified Dietz 连乘年化"
+        if fund_present:
+            comparison, twr = {}, None
+            method = "全期 Modified Dietz 年化估算"
+            if combined["xirr"] is not None:
+                comparison = benchmark_comparison(store.read("benchmark_quotes"), portfolio_flows, [],
+                                                  market, through_day, years, combined, store.settings["benchmarks"])
+                rate = _dietz(ZERO, combined_nav - combined_net, portfolio_flows, first, through_day)
+                if rate is not None and rate >= -1:
+                    twr = (1 + rate) ** (365 / (through_day - first).days) - 1
+        result["portfolio"] = dict(benchmarks=comparison, twr=twr, method=method)
+    return result

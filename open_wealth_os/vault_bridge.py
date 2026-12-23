@@ -14,7 +14,7 @@ from .storage import (
 
 ALLOWED_SUFFIXES = {".md", ".html", ".base", ".png", ".jpg", ".jpeg", ".svg", ".webp"}
 EXCLUDED_DIR_PARTS = {"assets"}
-EXCLUDED_FILENAMES = {"未命名.base", ".DS_Store"}
+EXCLUDED_FILENAMES = {"00_上手引导_Checklist.md", "未命名.base", ".DS_Store"}
 MANIFEST = "ledger/.vault_manifest.json"
 CONFLICTS = Path("90_同步冲突待处理")
 SYNC_NOTICE = REPORTS / "99_同步与异常提醒.md"

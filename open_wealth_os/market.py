@@ -368,9 +368,6 @@ def refresh(store):
     for row in fresh_rates:
         rate_index[row["date"], row["currency"]] = row
     assets = [asset.copy() for asset in store.assets.values() if asset.get("yahoo_symbol")]
-    for asset in assets:
-        if asset["market"] in {"港股", "A股"}:
-            asset["yahoo_symbol"] = yahoo_symbol(asset["market"], asset["code"])
     known = {(r["market"], r["code"]) for r in assets}
     securities = [(r["market"], r["code"]) for r in store.read("trades")]
     securities.extend((r["market"], r["code"]) for r in store.read("opening_balances")
@@ -430,5 +427,5 @@ def yahoo_symbol(market, code):
     if market == "港股":
         return (code[1:] if len(code) == 5 and code.startswith("0") else code) + ".HK"
     if market == "A股":
-        return code + (".SS" if code.startswith(("5", "6", "9")) else ".SZ")
+        return code + (".SS" if code.startswith(("6", "9")) else ".SZ")
     return code

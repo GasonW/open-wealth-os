@@ -26,7 +26,7 @@ from .opening import epoch
 from .storage import BOOK, EXPENSES, MARKETS, REPORTS, FinanceError, atomic_write, decimal
 from .sync import sync
 from .trades import ZERO, merged_positions, portfolio
-from .valuation import account_valuations
+from .valuation import account_valuations, observed_holdings
 from .vault_bridge import (
     EXPENSE_FILE, OBSOLETE_MARKDOWN, OBSOLETE_PERIOD_REPORTS, PERIOD_REPORTS,
     mirror_generated_views, write_generated, write_sync_notice,
@@ -124,7 +124,8 @@ def expense_summary(entries, market, start=None, end=None):
 
 def gap_rows(snapshot_rows, trades, actions, flows, market_data, through, store=None):
     _, starts = epoch(store, through)
-    holdings = [r for r in snapshot_rows if r["date"] >= starts.get(r["account_id"], "") and r["type"] == "holding" and
+    ledger = starts.keys() | {r["account_id"] for r in trades if r["trade_date"] <= through}
+    holdings = [r for r in snapshot_rows if r["account_id"] in ledger and r["date"] >= starts.get(r["account_id"], "") and r["type"] == "holding" and
                 r["verification_status"] in {"verified_screenshot", "verified_statement"} and r["date"] <= through]
     latest = {}
     for row in sorted(holdings, key=lambda r: r["date"]):
@@ -178,6 +179,10 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
     by_account = defaultdict(list)
     for (account, *_), row in latest.items():
         by_account[account].append(row)
+    ledger = starts.keys() | {a for a, *_ in positions}
+    observed = observed_holdings(rows, through, ledger)
+    for row in observed:
+        by_account[row["account_id"]].append(row)
     securities, missing = defaultdict(Decimal), defaultdict(int)
     for (account, *_), value in holding_values(positions, market, through):
         if value is None:
@@ -196,10 +201,9 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
         verified = [r for r in rows if r["verification_status"].startswith("verified_")]
         net = [r for r in verified if r["type"] == "account_net"]
         display = [r for r in verified if r["type"] == "account_display"]
-        provisional = [r for r in rows if r["type"] == "account_net"
+        provisional = [r for r in rows if r["type"] in {"account_net", "account_display"}
                        and r["verification_status"].startswith("provisional_")]
-        cash = [r for r in rows if r["type"] in LIQUID_SNAPSHOT_TYPES
-                and (r["verification_status"] == "provisional_manual" or r in verified)]
+        cash = [r for r in rows if r["type"] in LIQUID_SNAPSHOT_TYPES | {"holding"}]
         label = account_label(account, store)
         market_value = securities[account]
 
@@ -245,7 +249,8 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
         elif display:
             add(display, "已核验栏目资产", True, difference=True)
         elif provisional:
-            add(provisional, "口述/待核账户总额", False, difference=True)
+            totals = [r for r in provisional if r["type"] == "account_net"]
+            add(totals or provisional, "口述/待核账户总额", False, difference=True)
         elif cash or market_value or missing[account]:
             basis = "账本持仓与现金" if cash else "账本持仓"
             groups = defaultdict(list)
@@ -266,6 +271,13 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
 
     summary["total_cny"] = summary["verified_cny"] + summary["provisional_cny"]
     summary["coverage"].insert(0, "汇总覆盖已登记资产与负债。账户总额优先取已核验快照，后续交易与入出金按账本估值，汇率取报告日。")
+    summary["observed_holdings"] = [
+        dict(accountId=r["account_id"], owner=r.get("owner") or account_owner(store, r["account_id"]),
+             account=account_label(r["account_id"], store), code=r["code"], market=r["market"],
+             currency=r["currency"], name=asset_display(store, r["code"], r["market"]),
+             sharesNum=float(r["quantity"]), valueCny=decimal(r["amount"]) * fx if fx else None, cumCny=None)
+        for r in observed if included(store, r["account_id"]) for fx in [market.fx(r["currency"], through)]
+    ]
     summary["snapshot_items"] = [detail[key] for key in sorted(detail)]
     return summary
 
@@ -276,7 +288,8 @@ def current(store, data, market, through):
     gaps = gap_rows(data["asset_snapshots"], trades, actions, flows, market, through, store=store)
     cards = inventory(store)
 
-    perf = annual_performance(store, trades, actions, flows, data["asset_snapshots"], market, through)
+    perf = annual_performance(store, trades, actions, flows, data["asset_snapshots"], market, through,
+                              diagnostics=(store.state / "onboarding.json").exists())
     payload = dashboard_data(store, data, market, through, positions, gaps, cards, trades, flows, cash,
                              performance=perf)
     archives = [
@@ -287,6 +300,13 @@ def current(store, data, market, through):
     payload["periodArchives"] = archives
     atomic_write(store.root / "reports/dashboard.html",
                  render_dashboard_html(payload, report_prefix=f"../vault/{REPORTS}/"))
+    if (store.state / "onboarding.json").exists():
+        from .onboarding import onboard
+        progress = onboard(store, through=through, performance=perf)
+        if progress["completed"] < 6:
+            payload["onboarding"] = progress
+            atomic_write(store.root / "reports/dashboard.html",
+                         render_dashboard_html(payload, report_prefix=f"../vault/{REPORTS}/"))
     write_generated(store.vault / REPORTS / "财务看板.html", render_dashboard_html(payload))
     mirror_generated_views(store)
 

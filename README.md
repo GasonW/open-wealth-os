@@ -4,16 +4,18 @@
 
 ## 创建独立工作区
 
-在项目根目录执行以下命令。模板含配置文件和 CSV 表头，没有账户、持仓或交易。
+项目根目录可用 `python3 -B scripts/fin.py` 代替下文的 `fin`。安装命令可用 `scripts/install_cli.sh` 或通过 `pyproject.toml` 安装。只对空目录执行初始化，数据保存在发行仓库外。
 
 ```sh
-export WEALTH_OS_HOME="$(mktemp -d)"
-cp -R templates/workspace/. "$WEALTH_OS_HOME/"
-python3 -B scripts/fin.py status
-python3 -B scripts/fin.py build
+fin init ~/wealth-demo --demo
+fin --workspace ~/wealth-demo diagnose
+fin init ~/wealth-data --set-default
+fin workspace current
+fin workspace use ~/wealth-data
+fin onboard status
 ```
 
-长期使用时请把模板复制到持久目录。运行 `scripts/install_cli.sh` 可将 `fin` 链接到 `~/.local/bin`，也可以通过 `pyproject.toml` 安装命令。工作区按以下顺序定位。
+演示数据全部合成，初始化直接生成 `reports/dashboard.html`。不带 `--demo` 时仅包含模板、空表和上手进度。工作区按以下顺序定位。
 
 1. 命令行 `--workspace DIR`。
 2. 环境变量 `WEALTH_OS_HOME`。
@@ -87,3 +89,76 @@ scripts/check_release.sh --source OLD_DIR --through YYYY-MM-DD --mapping PRIVATE
 迁移只复制财务配置和账本到全新目录，默认关闭外部桥接和 Git 推送。迁移映射可包含 `members` 数组、按账户 ID 索引的 `accounts` 覆盖项，以及将快照 ID 映射到成员 ID 的 `snapshot_owners`。旧产品配置会迁入 CSV。
 
 不带参数的发行检查执行 PII 门禁和合成测试。提供旧仓库后另行执行黄金回归。回归仅从受信任且 Git 状态干净的旧仓复制引擎、账本与配置到临时目录，双方使用同一截止日和本地行情，结束后检查原仓状态。未提供映射时，回归脚本从旧版成员视图导出临时归属表。输出只含比较范围、数量与差额。扫描器检查文件名和正文，使用摘要匹配已知敏感词，并检查邮箱、私人目录和常见凭据格式。新来源仍需审查未在规则内的个人信息。
+
+## Agent 上手与偏好
+
+```sh
+fin member list
+fin member add partner --name 成员乙 --role partner --insured
+fin member update self --insured
+fin account add bank --name 样本银行 --kind bank --owner self --default-expense-for CNY
+fin account add broker --kind brokerage --currencies CNY,HKD,USD --aliases 样本证券
+fin account update broker --freshness-days 35 --include-in-portfolio --no-include-in-networth
+fin account list
+fin asset add --market 港股 --code 01234 --name 样本股
+fin asset list
+fin config set-modules networth portfolio expenses insurance
+fin config set-benchmarks CSI300 VT
+fin config set-profile --storage-backend local --rigor-level standard --target-cash-buffer-months 6 --single-stock-max-pct 20 --target-allocation '{"现金货币":0.3,"宽基指数":0.5,"个股权益":0.2}'
+fin config show
+fin onboard complete profile_and_sync
+```
+
+账户与成员 ID 可以用位置参数或 `--id`。保险使用登记的成员 ID。账户完整参数见 `fin account add --help`。列表用逗号或空格分隔。宽基和启用模块按整组替换。目标资产配置用合计为 1 的比例，单股上限用百分数。现金月数与配置比例写入 `cashflow_policy.json`，其余家庭偏好写入 `household.json`。雇主与相关性说明分别用 `--employer` 和 `--correlation-guard`。可设置 `--storage-backend local|git|feishu` 和 `--view-adapters feishu_mirror,obsidian`。飞书和展示适配器选项仅保存偏好，实际 Git 接入和外部笔记桥接需另外配置。
+
+`fin onboard status` 同步本机 `state/onboarding.json` 和 `vault/00_上手引导_Checklist.md`。成员、模块或后端变更后需重新确认。账户、有效资产、首版看板及无阻断体检按实际数据自动核验。可执行 `fin onboard complete accounts` 等命令主动核验，未满足条件时返回 blocked。仅最后两步可跳过。
+
+```sh
+fin onboard complete preferences
+fin onboard complete patrol_and_connect --patrol weekly --connect-via codex
+fin onboard status
+fin build
+```
+
+可用 `fin onboard skip preferences`、`fin onboard skip patrol_and_connect`。巡检频率与接入方式保存在 `config/patrol.json`，不会安装系统定时任务。`fin onboard reset` 清除本机确认与跳过记录，保留账本并重新核验。新工作区构建时展示未完成进度，未启用引导的历史工作区保持原样。
+
+## 从提取结果安全入账
+
+Agent 将截图、录屏、表格、结单或口述提取为 JSON。用 `fin stage create --file batch.json` 或从标准输入传入。原始材料留在本机。以下示例依赖上文登记的银行账户。
+
+```json
+{
+  "asset_snapshots": [
+    {"date":"2026-01-01","account_id":"bank","type":"cash","amount":"1234.50","currency":"CNY","verification_status":"verified_screenshot","source":"screen-1"}
+  ],
+  "expected_account_totals": [
+    {"account_id":"bank","currency":"CNY","total_nav":"1234.50"}
+  ]
+}
+```
+
+- 顶层可混合 `opening_balances`、`asset_snapshots`、`wealth_holdings`、`trades`、`cashflows`、`expenses` 和 `insurance_policies` 数组，字段名见同名 CSV 表头。金额用原币单位，证券代码用字符串保留前导零。缺失 ID 自动生成，未给出的核验状态默认为 `provisional_manual`。
+- 校验总额按账户和币种分别汇总同一时点的持仓、现金、货基和产品。整户净值与明细分别核验，明细和总额相加会造成重复计算。绝对偏差超过 0.01 原币单位报 `ARITHMETIC_MISMATCH`。仅给整户总额时只能核对该数字。
+- `fin stage list` 查看批次。用 `fin stage preview ID` 复核标准化记录和告警，确认后执行 `fin stage commit ID --build`。提交会重新检查。重复与期初重叠默认阻断，可分别用 `--skip-duplicates`、`--skip-pre-opening` 排除，格式错误和总额不符无法跳过。
+- `fin stage discard ID` 丢弃待处理记录。提交前原表与 SHA-256 保存在 `state/batches/`，`fin stage undo ID` 仅在受影响表指纹一致时原子恢复，之后执行 `fin build` 更新报表。撤销能力留在提交设备。生成看板或推送失败时检查批次状态，已提交的批次请勿重复入账。
+
+## 六维诊断与协作
+
+`fin diagnose [--through YYYY-MM-DD]` 离线返回流动性、配置与集中度、同现金流基准、选股与择时、摩擦与反事实、数据健康与保险。缺失结果使用 null，并解释原因和补录路径。Tier 1 为初始或仅快照阶段，Tier 2 有期初、产品或交易明细，Tier 3 能求解组合 XIRR，Tier 4 还具有成交、基准超额和择时归因。实际解锁能力见 `unlocked` 与 `locked`。
+
+现金覆盖按前三个自然月有记录且汇率齐备的月份估算。单票、证券市场与报价币种按金融资产计算权重。年化时间加权收益用年度 Modified Dietz 连乘估算，组合含基金时使用全期 Modified Dietz 估算。择时差与盈亏贡献针对股票组合。费率达到 0.5% 的成交计入高摩擦统计。未覆盖完整建仓历史时不显示误导性的回放金额。
+
+仅使用已确认私有的空数据仓库，Git 协议无法核实托管平台的公开权限。使用 SSH 或 Git 凭据管理器，禁止在 URL 或配置中嵌入密码或令牌。
+
+```sh
+fin remote init-git --url "$PRIVATE_REPO" --branch main
+fin remote status
+fin remote push
+fin connect-card --target doubao
+# 第二台设备
+fin remote connect-git --url "$PRIVATE_REPO" --dir ~/wealth-data --set-default
+fin remote pull
+fin check
+```
+
+默认手动同步，`init-git --auto-push` 开启写后同步。支持自选分支，远端有多个分支时接入可传 `--branch`。写前先拉取，合并冲突会中止变基并保留本地提交。追踪的原件、凭据、本机状态和符号链接会阻断同步。接入卡支持 doubao、claude、codex、t3、generic，本机路径或含凭据地址仅显示占位符。只在可信设备接入，私有 Git 仍会保存明文财务数据和提交历史。

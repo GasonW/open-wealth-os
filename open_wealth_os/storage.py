@@ -327,6 +327,13 @@ class Store:
                         sync_directory(path.parent)
                 else:
                     atomic_write(path, (self.state / backup).read_bytes())
+        # Publish batch metadata only after every ledger write is durable.
+        if tx["status"] == "committed" and tx.get("batch"):
+            batch = tx["batch"]
+            if not re.fullmatch("[a-f0-9]{32}", batch["batch_id"]):
+                raise FinanceError("批次编号异常")
+            atomic_write(self.state / "staging" / (batch["batch_id"] + ".json"),
+                         json.dumps(batch, ensure_ascii=False, indent=2) + "\n")
         self.journal.unlink()
         sync_directory(self.state)
         self._cleanup()
@@ -336,7 +343,7 @@ class Store:
             (self.state / ".tx-backup" / f"{name}.csv").unlink(missing_ok=True)
 
     @contextmanager
-    def transaction(self, *names):
+    def transaction(self, *names, batch=None):
         with self.lock(timeout=20):
             if self._transaction is not None:
                 raise FinanceError("不支持嵌套事务")
@@ -354,7 +361,7 @@ class Store:
             self._transaction = files
             try:
                 yield
-                atomic_write(self.journal, json.dumps(dict(status="committed", files=files)))
+                atomic_write(self.journal, json.dumps(dict(status="committed", files=files, batch=batch)))
             finally:
                 self._transaction = None
                 self._recover()

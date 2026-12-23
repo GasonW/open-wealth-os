@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from .storage import decimal
+from .storage import MARKETS, decimal
 from .trades import ZERO, portfolio, trade_cash_amount
 
 from .accounts import brokerage_accounts, fund_accounts
@@ -34,6 +34,23 @@ class AccountValuation:
     missing_fx: set[str] = field(default_factory=set)
     uses_snapshot: bool = False
     has_capital_flows: bool = False
+
+
+def observed_holdings(snapshots, through, excluded):
+    """Latest complete holding screenshot per market, only without a position ledger."""
+    groups = defaultdict(dict)
+    dates = {}
+    for r in snapshots:
+        if r["type"] != "holding" or r["date"] > through or r["account_id"] in excluded:
+            continue
+        venue = r.get("market") or next((m for m, c in MARKETS.items() if c == r["currency"]), "")
+        key = r["account_id"], venue, r["currency"]
+        if r["date"] > dates.get(key, ""):
+            dates[key] = r["date"]
+            groups[key].clear()
+        if r["date"] == dates[key]:
+            groups[key][r["code"]] = r | {"market": venue}
+    return [row for entries in groups.values() for row in entries.values()]
 
 
 def verified_snapshots(snapshots, kind, through):
@@ -101,6 +118,9 @@ def account_valuations(store, trades, actions, flows, snapshots, market, through
     for r in sorted(snapshots, key=lambda r: (r["date"], r["id"])):
         if r["type"] in {"account_net", "account_display", "cash", "mmf"}:
             fallback.setdefault(r["account_id"], {})[r["type"], r["currency"]] = r
+    ledger = starts.keys() | {r["account_id"] for r in trades}
+    for r in observed_holdings(snapshots, through, ledger):
+        fallback.setdefault(r["account_id"], {})["holding", r["market"], r["code"]] = r
     mmfs = verified_snapshots(snapshots, "mmf", through)
     principals = sweep_principals(flows, through)
     positions, balances = portfolio(trades, actions, flows, market, through, initial)

@@ -9,6 +9,7 @@ def defaults():
     return dict(base_currency="CNY", members=[dict(id="self", name="本人", role="self")],
                 insured_members=[], enabled_modules=dict(networth=True, portfolio=True, expenses=False,
                                                         insurance=False, plans=False),
+                storage_backend="local", view_adapters=[], single_stock_max_pct=20,
                 rigor_level="standard", employer=dict(name="", correlation_guard=""),
                 benchmarks=["SPY", "QQQ", "CSI300"], obsidian_root="",
                 git_sync=dict(enabled=False, auto_push=False))

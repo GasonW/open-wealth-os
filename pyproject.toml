@@ -14,3 +14,8 @@ fin = "open_wealth_os.cli:main"
 
 [tool.setuptools]
 packages = ["open_wealth_os"]
+
+[tool.setuptools.data-files]
+"share/open-wealth-os/workspace" = ["templates/workspace/.wealth-os.json", "templates/workspace/.gitignore"]
+"share/open-wealth-os/workspace/config" = ["templates/workspace/config/*.json"]
+"share/open-wealth-os/workspace/ledger" = ["templates/workspace/ledger/*.csv"]

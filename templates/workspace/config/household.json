@@ -29,5 +29,8 @@
   "git_sync": {
     "enabled": false,
     "auto_push": false
-  }
+  },
+  "storage_backend": "local",
+  "view_adapters": [],
+  "single_stock_max_pct": 20
 }

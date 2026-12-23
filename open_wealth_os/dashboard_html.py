@@ -217,6 +217,7 @@ def build_dashboard_payload(
             item["weightPct"] = round(item["valueCny"] / float(total_mkt_cny) * 100, 2)
         else:
             item["weightPct"] = 0.0
+    active_account_items.extend(r | {"valueCny": _q(r["valueCny"])} for r in household.get("observed_holdings", []))
     active_account_items.sort(key=lambda x: -(x["valueCny"] or 0.0))
 
     totals, cat_totals, expense_count, missing_expenses = expense_totals
@@ -422,7 +423,7 @@ def build_dashboard_payload(
 
     for pr in policy_rows:
         m_name = pr.get("member") or ""
-        pr["owner"] = next((m["id"] for m in store.settings["members"] if m["name"] == m_name), "shared")
+        pr["owner"] = next((m["id"] for m in store.settings["members"] if m_name in (m["name"], m["id"])), "shared")
 
     property_cny = decimal(owner_views["all"]["propertyCny"])
     debt_cny = decimal(owner_views["all"]["debtCny"])
@@ -540,11 +541,12 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
             missing_fx.add(r["currency"])
         else:
             buckets[owner]["现金货币"] += decimal(r["amount"]) * fx
+    active_holdings = active_holdings + household.get("observed_holdings", [])
     for r in active_holdings:
         acct = r.get("accountId", "")
         if not included(store, acct):
             continue
-        owner = account_owner(store, acct)
+        owner = r.get("owner") or account_owner(store, acct)
         if r.get("cumCny") is not None:
             pnl[owner] += decimal(r["cumCny"])
         if r["valueCny"] is None or not r.get("sharesNum", 1):
@@ -691,6 +693,11 @@ button[aria-pressed=true]{background:#207363;color:white}section div{overflow:au
 td,th{text-align:right;white-space:nowrap;padding:.6rem;font-variant-numeric:tabular-nums;border-bottom:1px solid #dae5e4}
 td:first-child,th:first-child{text-align:left}th,small{color:#577578}a{color:#14635c}p{overflow-wrap:anywhere}</style>''',
              f'<h1>财务看板　<small>{esc(payload["asOf"])}</small></h1>']
+    progress = payload.get("onboarding")
+    if progress:
+        parts.append(f'<aside>上手引导 · 已完成 {progress["completed"]}/6　'
+                     f'<progress max="6" value="{progress["completed"]}"></progress>　'
+                     f'{esc(progress["next_action"])}</aside>')
     if len(scopes) > 1:
         parts.append('<nav id="owner-switch">' + "".join(
             f'<button aria-pressed="{str(i == 0).lower()}" data-owner="{esc(k)}">{esc(name)}</button>'
@@ -714,8 +721,19 @@ td:first-child,th:first-child{text-align:left}th,small{color:#577578}a{color:#14
         parts.append("</main>")
     if modules.get("portfolio"):
         summaries = (payload.get("performance") or {}).get("summaries", {})
-        parts.append(table("家庭投资表现", [dict(r, name=k) for k, r in summaries.items()],
-                           dict(name="组合", cum_net_inflow_cny="累计净投入", end_nav_cny="净值", total_pnl_cny="盈亏", reason="说明")))
+        rows = []
+        for label, data in summaries.items():
+            row = dict(data, name=label)
+            if data["xirr"] is None:
+                reason = data.get("reason") or "缺少可求解的正负现金流"
+                row.update(rate="尚未解锁", reason=reason + "。补齐期初或出入金、期末估值与汇率，观测满 30 天后重算 XIRR。")
+                if data["data_status"] == "insufficient_data" and not data["cum_net_inflow_cny"] and not data["end_nav_cny"]:
+                    row.update(cum_net_inflow_cny=None, end_nav_cny=None)
+            else:
+                row["rate"] = f'{data["xirr"]:.2%}'
+            rows.append(row)
+        parts.append(table("家庭投资表现", rows,
+                           dict(name="组合", cum_net_inflow_cny="累计净投入", end_nav_cny="净值", total_pnl_cny="盈亏", rate="XIRR", reason="说明")))
         parts.append(table("成交流水", payload["allTrades"], dict(date="日期", account="账户", name="标的", side="方向", quantity="数量", price="价格")))
         parts.append(table("资金流水", payload["allFlows"], dict(date="日期", account="账户", type="类型", amount="金额", currency="币种")))
     if modules.get("expenses"):

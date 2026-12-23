@@ -13,7 +13,7 @@ from .storage import FinanceError
 from .sync import sync as sync_store
 from .vault_bridge import MANIFEST, is_generated_file, is_obsolete_markdown, write_sync_notice
 
-AUTO_PATHS = ("ledger", "vault", "reports/dashboard.html", "archive_mirror", "config")
+AUTO_PATHS = (".gitignore", ".wealth-os.json", "ledger", "vault", "reports/dashboard.html", "archive_mirror", "config")
 SENSITIVE_SUFFIXES = (".pdf", ".xlsx", ".xls", ".mp4", ".key", ".pem", ".env")
 GENERATED_GIT_PREFIXES = (
     "ledger/.sync_state.json",
@@ -91,7 +91,7 @@ def _has_dirty_auto_paths(root) -> bool:
     return any(_allowed(entry[3:]) for entry in _paths(status))
 
 
-def _git_repo_sync_guard(root) -> tuple[bool, str, bool]:
+def _git_repo_sync_guard(root, expected="main") -> tuple[bool, str, bool]:
     """Return (can_sync, reason, has_remote_repo).
 
     has_remote_repo is False when root is not itself a git repository with an origin remote
@@ -109,8 +109,8 @@ def _git_repo_sync_guard(root) -> tuple[bool, str, bool]:
     if remote_proc.returncode != 0:
         return False, "尚未关联远端 origin", False
     branch = _git(root, "branch", "--show-current", check=False).stdout.strip()
-    if branch != "main":
-        return False, f"当前分支为 {branch or 'detached'}，云同步仅在 main 分支运行", True
+    if branch != expected:
+        return False, f"当前分支为 {branch or 'detached'}，云同步仅在 {expected} 分支运行", True
     dirty_code = _dirty_outside_auto_paths(root)
     if dirty_code:
         sample = "、".join(dirty_code[:3])
@@ -118,8 +118,8 @@ def _git_repo_sync_guard(root) -> tuple[bool, str, bool]:
     return True, "", True
 
 
-def _rebase_origin_main(root) -> None:
-    rebase = _git(root, "rebase", "origin/main", check=False)
+def _rebase_origin(root, branch) -> None:
+    rebase = _git(root, "rebase", f"origin/{branch}", check=False)
     while rebase.returncode != 0:
         conflicts = _paths(_git(root, "diff", "--name-only", "-z", "--diff-filter=U").stdout)
         if not conflicts or not all(_is_generated_conflict(p) for p in conflicts):
@@ -142,32 +142,36 @@ def sync_enabled(store, auto):
 
 
 def pre_pull(store, *, push_mode: str = "auto") -> dict | None:
-    """Pull latest origin/main before a ledger write to avoid CSV append conflicts."""
+    """Pull latest the configured branch before a ledger write to avoid CSV append conflicts."""
     if push_mode == "off" or not sync_enabled(store, push_mode == "auto"):
         return None
     root = store.root
-    ok, reason, has_remote = _git_repo_sync_guard(root)
+    branch = store.settings["git_sync"].get("branch", "main")
+    ok, reason, has_remote = _git_repo_sync_guard(root, branch)
     if not ok:
         if push_mode == "force":
             raise FinanceError(f"无法执行云端同步：{reason}")
         return None if not has_remote else {"状态": f"跳过写前拉取（{reason}）"}
     if _has_dirty_auto_paths(root):
         return {"状态": "本地已有未提交账本改动，将在写入后统一合并推送"}
-    fetch_proc = _git(root, "fetch", "origin", "main", check=False)
+    from .remote_sync import guard, check_tree
+    guard(root, branch)
+    fetch_proc = _git(root, "fetch", "origin", branch, check=False)
     if fetch_proc.returncode != 0:
         if push_mode == "force":
             raise FinanceError(f"写前拉取远端失败：{fetch_proc.stderr.strip()}")
         return {"状态": "离线或远端暂不可达，已跳过写前拉取"}
-    rev_remote = _git(root, "rev-parse", "--verify", "origin/main", check=False)
+    rev_remote = _git(root, "rev-parse", "--verify", f"origin/{branch}", check=False)
     if rev_remote.returncode != 0:
         return None
-    behind = int(_git(root, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "0")
+    check_tree(root, "origin/" + branch)
+    behind = int(_git(root, "rev-list", "--count", f"HEAD..origin/{branch}").stdout.strip() or "0")
     if behind <= 0:
         return {"状态": "远端已是最新", "拉取云端提交数": 0}
     manifest_path = root / MANIFEST
     baselines = {MANIFEST: json.loads(manifest_path.read_text())} if manifest_path.is_file() else None
     try:
-        _rebase_origin_main(root)
+        _rebase_origin(root, branch)
     except FinanceError as exc:
         _git(root, "rebase", "--abort", check=False)
         raise FinanceError(f"写前合并远端更新失败：{exc}") from None
@@ -235,7 +239,8 @@ def _stage_and_commit(root, message: str, *, auto: bool) -> bool:
     if auto and any(not _allowed(path) for path in staged):
         raise FinanceError("暂存区含自动同步范围外的文件")
     selected = [path for path in changed if not auto or _allowed(path)]
-    if any(path.lower().endswith(SENSITIVE_SUFFIXES) for path in staged + selected):
+    from .remote_sync import protected
+    if any(protected(path) or (root / path).is_symlink() for path in staged + selected):
         raise FinanceError("同步检测到 PDF、视频或凭证文件，请先核对暂存区")
     if selected:
         _git(root, "--literal-pathspecs", "add", "-A", "--", *selected)
@@ -294,6 +299,10 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
     root = store.root
     week, month = _current_window()
 
+    # Clean checkouts can fast-forward before generating reports. Dirty data needs
+    # a local commit before rebase so a conflict never drops uncommitted rows.
+    if not _has_dirty_auto_paths(root):
+        pre_pull(store, push_mode="auto" if auto else "force")
     warnings.extend(_build_windows(store, week, month, extra_months))
     baselines = {MANIFEST: json.loads((root / MANIFEST).read_text())}
     remote_proc = _git(root, "remote", "get-url", "origin", check=False)
@@ -301,27 +310,30 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
         return {"状态": "仅本地更新（尚未关联远端 origin）", "同步告警": warnings}
 
     branch = _git(root, "branch", "--show-current").stdout.strip()
-    if branch != "main":
-        raise FinanceError("云同步需要在 main 分支运行")
+    if branch != store.settings["git_sync"].get("branch", "main"):
+        raise FinanceError("当前分支与工作区配置不符")
+    from .remote_sync import guard, check_tree
+    guard(root, branch)
     committed_local = _stage_and_commit(root, message or "chore(sync): 同步本地账本与笔记更新", auto=stage_auto_only)
 
     # 2. Fetch remote
-    fetch_proc = _git(root, "fetch", "origin", "main", check=False)
+    fetch_proc = _git(root, "fetch", "origin", check=False)
     if fetch_proc.returncode != 0:
         if auto:
             return {"状态": "离线或远端暂不可达，已保留本地同步结果", "本地提交": committed_local, "同步告警": warnings}
         raise FinanceError(f"拉取远端失败：{fetch_proc.stderr.strip()}")
 
-    # Check if origin/main exists on remote yet
-    rev_remote = _git(root, "rev-parse", "--verify", "origin/main", check=False)
+    # Check if the remote branch exists on remote yet
+    rev_remote = _git(root, "rev-parse", "--verify", f"origin/{branch}", check=False)
     pulled_commits = 0
     if rev_remote.returncode == 0:
-        behind_out = _git(root, "rev-list", "--count", "HEAD..origin/main").stdout.strip()
+        check_tree(root, "origin/" + branch)
+        behind_out = _git(root, "rev-list", "--count", f"HEAD..origin/{branch}").stdout.strip()
         pulled_commits = int(behind_out or "0")
         if pulled_commits > 0:
             old_head = _git(root, "rev-parse", "HEAD").stdout.strip()
             try:
-                _rebase_origin_main(root)
+                _rebase_origin(root, branch)
             except FinanceError as exc:
                 _git(root, "rebase", "--abort", check=False)
                 warning = str(exc)
@@ -331,6 +343,7 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
                     return {"状态": "合并已中止，已保留本地同步结果", "同步告警": warnings}
                 raise FinanceError(warning) from None
 
+            store.reload_config()
             pulled_files = _paths(_git(root, "diff", "--name-only", "-z", old_head, "HEAD").stdout)
             code_updated = any(p.startswith("open_wealth_os/") and p.endswith(".py") for p in pulled_files)
             # Reconcile the newly pulled files against the pre-pull Obsidian contents.
@@ -347,12 +360,15 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
     # 3. Push if ahead (or initial push)
     ahead = True
     if rev_remote.returncode == 0:
-        ahead_out = _git(root, "rev-list", "--count", "origin/main..HEAD").stdout.strip()
+        ahead_out = _git(root, "rev-list", "--count", f"origin/{branch}..HEAD").stdout.strip()
         ahead = int(ahead_out or "0") > 0
 
     pushed = False
     if ahead:
-        push_proc = _git(root, "push", "-u", "origin", "HEAD:main", check=False)
+        from .remote_sync import check_outgoing
+        check_tree(root, "HEAD")
+        check_outgoing(root, branch)
+        push_proc = _git(root, "push", "-u", "origin", f"HEAD:{branch}", check=False)
         if push_proc.returncode != 0:
             if auto:
                 return {"状态": "推送暂缓（网络波动），下次自动重试", "拉取云端提交": pulled_commits, "同步告警": warnings}
@@ -376,10 +392,10 @@ def post_write_sync(
     push_mode: str = "auto",
     extra_months: list[str] | None = None,
 ) -> dict | None:
-    """Rebuild dashboards, commit ledger/vault changes, and push to origin/main after a CLI write."""
+    """Rebuild dashboards, commit ledger/vault changes, and push to the configured branch after a CLI write."""
     if push_mode == "off" or not sync_enabled(store, push_mode == "auto"):
         return None
-    ok, reason, has_remote = _git_repo_sync_guard(store.root)
+    ok, reason, has_remote = _git_repo_sync_guard(store.root, store.settings["git_sync"].get("branch", "main"))
     if not ok:
         if push_mode == "force":
             raise FinanceError(f"账目已写入本地，请勿重复记账；无法推送远端：{reason}")
