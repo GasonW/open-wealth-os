@@ -1,0 +1,33 @@
+{
+  "base_currency": "CNY",
+  "members": [
+    {
+      "id": "self",
+      "name": "本人",
+      "role": "self"
+    }
+  ],
+  "insured_members": [],
+  "enabled_modules": {
+    "networth": true,
+    "portfolio": true,
+    "expenses": false,
+    "insurance": false,
+    "plans": false
+  },
+  "rigor_level": "standard",
+  "employer": {
+    "name": "",
+    "correlation_guard": ""
+  },
+  "benchmarks": [
+    "SPY",
+    "QQQ",
+    "CSI300"
+  ],
+  "obsidian_root": "",
+  "git_sync": {
+    "enabled": false,
+    "auto_push": false
+  }
+}

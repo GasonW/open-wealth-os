@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.DS_Store
+/.wealth-os.json
+/config/
+/ledger/
+/state/
+/raw/
+/vault/
+/reports/
+/archive_mirror/
+.env

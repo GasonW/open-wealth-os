@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-wealth-os"
+version = "0.1.0"
+description = "Local-first family finance and portfolio ledger"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+fin = "open_wealth_os.cli:main"
+
+[tool.setuptools]
+packages = ["open_wealth_os"]

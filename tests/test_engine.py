@@ -1,0 +1,429 @@
+"""Synthetic workspaces only. No network, installed PDF package, git remote or personal vault."""
+from datetime import date
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import MagicMock, patch
+
+from open_wealth_os import cloud, notify, statements
+from open_wealth_os.accounts import defaults
+from open_wealth_os.cashflow_review import cashflow_review
+from open_wealth_os.counterfactual import counterfactual_report, _detect_behaviors
+from open_wealth_os.events import Entitlements
+from open_wealth_os.market import MarketData
+from open_wealth_os.migration import migrate_legacy_workspace
+from open_wealth_os.performance import annual_performance
+from open_wealth_os.reconcile_audit import cash_conservation, dashboard_differences
+from open_wealth_os.reports import dashboard_data, household_assets, position_rows
+from open_wealth_os.storage import FinanceError, Store, complete, resolve_workspace
+from open_wealth_os.sync import normalize_md_row
+from open_wealth_os.trades import GATE_VIOLATION, portfolio, reconcile
+from open_wealth_os.valuation import account_valuations
+from open_wealth_os.wealth import products
+from scripts.check_pii import matches
+
+ROOT = Path(__file__).resolve().parents[1]
+T0, END = "2024-01-10", "2024-03-10"
+MEMBERS = [dict(id="north", name="甲", role="self"), dict(id="south", name="乙", role="partner")]
+BROKER = dict(kind="brokerage", currencies=["CNY", "USD"], statement_provider="futu")
+
+
+def opening(kind, value, **kw):
+    row = dict(id=kind, kind=kind, date=T0, account_id="A", currency="CNY", opening_value=value)
+    return complete("opening_balances", **(row | kw))
+
+
+def trade(**kw):
+    row = dict(id="order", trade_date="2024-01-11", account_id="A", market="A股", code="123456", price="10",
+               quantity="2", fee="0", currency="CNY", side="BUY", broker_order_id="ref",
+               verification_status="verified_statement", source="sample")
+    return complete("trades", **(row | kw))
+
+
+def snap(**kw):
+    row = dict(id="s", date=END, account_id="A", type="account_net", currency="CNY", amount="10000",
+               verification_status="verified_statement", source="sample")
+    return complete("asset_snapshots", **(row | kw))
+
+
+def flow(**kw):
+    return complete("cashflows", **(dict(id="f", date="2024-02-10", account_id="A", currency="CNY",
+                                         amount="100", type="DEPOSIT") | kw))
+
+
+def quote(**kw):
+    return complete("price_quotes", **(dict(as_of_date=END, market="A股", code="123456",
+                                            currency="CNY", price="12") | kw))
+
+
+class Engine(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "test"
+        shutil.copytree(ROOT / "templates/workspace", self.root)
+        env = patch.dict(os.environ, {"WEALTH_OS_VAULT": "", "WEALTH_OS_HOME": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self.s = Store(self.root)
+
+    def config(self, key, data):
+        (self.root / "config" / f"{key}.json").write_text(json.dumps(data))
+        self.s.reload_config()
+
+    def broker(self):
+        self.config("accounts", {"A": BROKER})
+
+    def two(self):
+        self.config("household", defaults() | dict(members=MEMBERS))
+        self.config("accounts", {k: BROKER | dict(owner=m["id"], broker_account_no="acct"+k)
+                                 for k,m in zip("AB", MEMBERS)})
+
+    def cli(self, *cmd):
+        out = subprocess.check_output([sys.executable, "-B", ROOT / "scripts/fin.py", *cmd,
+                                       "--workspace", self.root], cwd=self.root)
+        return json.loads(out)
+
+    def args(self, day=END):
+        s = self.s
+        return (s, s.read("trades"), s.read("corporate_actions"), s.read("cashflows"), s.read("asset_snapshots"),
+                MarketData(s.read("fx_rates"), s.read("price_quotes")), day)
+
+    def payload(self):
+        s, t, a, f, snaps, market, day = self.args()
+        pos, cash = portfolio(t, a, f, market, day, store=s)
+        return dashboard_data(s, dict(asset_snapshots=snaps, expenses=[], insurance_policies=[]),
+                              market, day, pos, [], {}, t, f, cash)
+
+    def test_empty_commands(self):
+        self.assertEqual(self.cli("status")["系统健康"], "OK")
+        self.assertFalse(self.cli("check")["阻断项"])
+        self.assertFalse(self.cli("freshness")["items"])
+        self.assertFalse(any(self.cli("audit")["异常项"].values()))
+        self.assertFalse(self.cli("build")["同步告警"])
+        self.assertNotIn("owner-switch", (self.root / "reports/dashboard.html").read_text())
+        self.assertFalse(self.cli("cloud-sync")["已推送远端"])
+
+    def test_workspace_precedence(self):
+        with patch("pathlib.Path.cwd", return_value=self.root / "ledger"), patch("pathlib.Path.home", return_value=self.root):
+            cfg = self.root / ".config/open-wealth-os/current"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text(str(self.root.parent))
+            self.assertEqual(resolve_workspace(), self.root)
+            (self.root / ".wealth-os.json").unlink()
+            self.assertEqual(resolve_workspace(), self.root.parent)
+            cfg.unlink()
+            self.assertEqual(resolve_workspace(), self.root)
+            os.environ["WEALTH_OS_HOME"] = str(self.root.parent)
+            self.assertEqual(resolve_workspace(), self.root.parent)
+            self.assertEqual(resolve_workspace(self.root), self.root)
+
+    def test_config_vault_and_legacy_headers(self):
+        other = self.root.parent / "external"
+        other.mkdir()
+        os.environ["WEALTH_OS_VAULT"] = str(other)
+        self.assertIsNone(Store(self.root).mirror_vault)
+        self.assertEqual(Store(self.root, vault=other).mirror_vault, self.root / "vault")
+        self.assertEqual(Store(self.root, vault=other / "missing").vault, self.root / "vault")
+        self.config("household", defaults() | dict(obsidian_root="configured"))
+        self.assertEqual(Store(self.root).vault, other)
+        for table, extra in (("sources_manifest", ",account_id"), ("asset_snapshots", ",owner,market"), ("cashflows", ",market")):
+            path = self.root / "ledger" / (table + ".csv")
+            path.write_text(path.read_text().replace(extra, ""))
+            self.assertEqual(self.s.read(table), [])
+        old = self.root / "config/accounts.yaml"
+        old.write_text("invalid")
+        self.assertFalse(Store(self.root).accounts)
+        old.with_suffix(".json").unlink()
+        with self.assertRaisesRegex(FinanceError, "JSON"):
+            Store(self.root)
+
+    def test_journal_recovers_after_process_exit(self):
+        self.s.write("cashflows", [flow()])
+        (self.root / "ledger/trades.csv").unlink()
+        program = """
+from open_wealth_os.storage import Store
+import os, sys
+s = Store(sys.argv[1])
+with s.transaction("cashflows","trades"):
+    s.write("cashflows", [])
+    s.write("trades", [])
+    os._exit(33)
+"""
+        proc = subprocess.run([sys.executable, "-B", "-c", program, self.root], cwd=ROOT)
+        self.assertEqual(proc.returncode, 33)
+        self.assertTrue(self.s.journal.exists())
+        recovered = Store(self.root)
+        self.assertFalse(recovered.journal.exists())
+        self.assertEqual(recovered.read("cashflows"), [flow()])
+        self.assertFalse((self.root / "ledger/trades.csv").exists())
+
+    def test_lock_and_exception_rollback(self):
+        other = Store(self.root)
+        with self.s.lock():
+            with self.assertRaises(FinanceError), other.lock(timeout=0):
+                pass
+            with self.assertRaises(RuntimeError), self.s.transaction("cashflows", "trades"):
+                self.s.write("cashflows", [flow()])
+                raise RuntimeError()
+            self.assertFalse(self.s.read("cashflows"))
+
+    def test_two_accounts_reused_order(self):
+        self.two()
+        rows = [trade(id=k, account_id=k) for k in "AB"]
+        combined, counts = reconcile(self.s, [], rows)
+        self.assertEqual(counts["新增"], 2)
+        self.assertEqual(reconcile(self.s, combined, rows)[1]["重复"], 2)
+        self.s.write("trades", combined)
+        self.s.write("price_quotes", [quote()])
+        self.s.write("asset_snapshots", [snap(account_id=k, id=k, amount=n) for k,n in zip("AB", ["100","200"])])
+        payload = self.payload()
+        self.assertFalse(list(dashboard_differences(payload)))
+        self.assertEqual(payload["ownerViews"]["all"]["netWorthCny"], 300)
+        self.assertEqual(payload["ownerViews"]["south"]["stocksCny"], 24)
+        self.assertEqual(payload["ownerViews"]["north"]["financialCny"], 100)
+        self.cli("build")
+        self.assertIn("owner-switch", (self.root / "reports/dashboard.html").read_text())
+
+    def test_snapshot_override_three_members(self):
+        self.config("household", defaults() | dict(members=MEMBERS + [dict(id="third", name="丙", role="child")]))
+        self.config("accounts", {"A": dict(kind="household"), "B": dict(kind="bank", include_in_networth=False)})
+        self.s.write("asset_snapshots", [snap(type="property", owner="third"), snap(account_id="B", id="b")])
+        data = self.payload()
+        self.assertEqual(data["ownerViews"]["third"]["netWorthCny"], 10000)
+        self.assertEqual(data["ownerViews"]["all"]["netWorthCny"], 10000)
+        self.assertFalse(list(dashboard_differences(data)))
+
+    def test_same_broker_monthly_pdf(self):
+        self.two()
+        with self.assertRaises(FinanceError):
+            statements.route_account(self.s, "futu")
+        self.assertEqual(statements.route_account(self.s, "futu", evidence="acctB"), "B")
+        file = self.root / "monthly_statement_202401_sample.pdf"
+        doc = MagicMock(needs_pass=False)
+        doc.__iter__.return_value = [MagicMock(get_text=lambda _: "证券月结单")]
+        fake = types.SimpleNamespace(open=MagicMock())
+        fake.open.return_value.__enter__.return_value = doc
+        with patch.dict(sys.modules, {"fitz": fake}):
+            file.write_bytes(b"sample")
+            for k in "AB":
+                self.assertEqual(statements.import_pdfs(self.s, file, account=k)["文件导入"], 1)
+            file.write_bytes(b"new bytes, same month")
+            self.assertEqual(statements.import_pdfs(self.s, file, account="A")["文件重复"], 1)
+        self.assertEqual({r["account_id"] for r in self.s.read("sources_manifest")}, {"A", "B"})
+
+    def test_snapshot_only(self):
+        self.broker()
+        self.s.write("asset_snapshots", [snap()])
+        perf = annual_performance(*self.args())
+        for key in ("股票", "全家庭合并"):
+            data = perf["summaries"][key]
+            self.assertEqual(data["end_nav_cny"], 10000)
+            self.assertEqual(data["data_status"], "insufficient_data")
+            self.assertTrue(data["reason"])
+            self.assertIsNone(data["total_pnl_cny"])
+            self.assertIsNone(data["xirr"])
+        self.assertFalse(perf["benchmarks"])
+
+    def test_missing_cost(self):
+        self.broker()
+        self.s.write("opening_balances", [opening("holding", "120", market="A股", code="123456", quantity="10")])
+        self.s.write("price_quotes", [quote()])
+        market = self.args()[-2]
+        pos, _ = portfolio([], [], [], market, END, store=self.s)
+        self.assertTrue(next(iter(pos.values())).missing_cost)
+        self.assertEqual(position_rows(pos, market, END)[0]["浮动损益_CNY"], "-")
+        self.assertIsNone(self.payload()["activeHoldings"][0]["unrealPct"])
+        perf = annual_performance(*self.args())
+        self.assertEqual(perf["summaries"]["股票"]["end_nav_cny"], 120)
+        self.assertIsNone(perf["summaries"]["股票"]["xirr"])
+        self.assertTrue(all(r["dietz_return"] is None for r in perf["years"]))
+
+    def test_independent_epochs_and_pre_epoch_settlements(self):
+        self.two()
+        openings = [opening("cash", "999", date="2023-01-01", superseded_by="cash"),
+                    opening("cash", "100"), opening("holding", "50", market="A股", code="123456",
+                                                  quantity="5", total_cost="40"),
+                    opening("cash", "130", id="other", account_id="B", date="2024-01-05")]
+        trades = [trade(trade_date=T0, settle_date="2024-01-12"), trade(id="after"), trade(account_id="B", trade_date=T0)]
+        flows = [flow(date=T0, settle_date="2024-01-12"), flow(id="valid")]
+        splits = [dict(date=T0, type="SPLIT", ratio="10", market="A股", code="123456")]
+        pos, cash = portfolio(trades, splits, flows, MarketData([], []), END, openings)
+        p = pos["A", "A股", "123456", "CNY"]
+        self.assertEqual((p.shares, p.cost, cash["A","CNY"], cash["B","CNY"]), (7,60,180,110))
+        check = cash_conservation(trades, flows, [snap(type="cash", amount="180")], END, openings)
+        self.assertEqual(check[0]["diff"], 0)
+
+    def test_opening_flows_and_benchmark(self):
+        self.broker()
+        self.config("household", defaults() | dict(benchmarks=["CSI300"]))
+        self.s.write("opening_balances", [opening("account_nav","10000"), opening("cash","10000")])
+        self.s.write("cashflows", [flow(), flow(date=T0, id="historical")])
+        self.s.write("asset_snapshots", [snap(amount="10200")])
+        self.s.write("benchmark_quotes", [complete("benchmark_quotes", benchmark_id="CSI300", date=d, adj_close=p,
+                                                      currency="CNY") for d,p in ((T0,"100"), (END,"110"))])
+        perf = annual_performance(*self.args())
+        data = perf["summaries"]["股票"]
+        self.assertEqual(data["total_pnl_cny"], 100)
+        self.assertEqual(data["cum_net_inflow_cny"], 10100)
+        self.assertGreater(data["xirr"], 0)
+        self.assertEqual(perf["benchmarks"]["CSI300"]["end_nav_cny"], 11110)
+        self.assertEqual(len(self.s.read("cashflows")), 2)
+        self.assertFalse(self.s.read("trades"))
+
+    def test_short_history(self):
+        self.broker()
+        self.s.write("opening_balances", [opening("account_nav","10000")])
+        self.s.write("cashflows", [flow(date="2024-01-15")])
+        data = annual_performance(*self.args("2024-01-20"))["summaries"]["股票"]
+        self.assertEqual(data["end_nav_cny"], 10100)
+        self.assertIn("30", data["reason"])
+        self.assertIsNone(data["xirr"])
+
+    def test_modes_and_lookthrough(self):
+        self.config("accounts", {"A": dict(kind="wealth")})
+        rows = [dict(valuation_mode="unit_quote", gold_grams="2", quote_code="METAL"),
+                dict(valuation_mode="snapshot_bridged", value_amount="200", lookthrough_json='{"现金货币":0.5,"宽基指数":0.5}'),
+                dict(valuation_mode="manual_value", value_amount="300")]
+        self.s.write("wealth_holdings", [complete("wealth_holdings", account_id="A", as_of=T0, name=str(i),
+                                                   id=str(i), currency="CNY", **r) for i,r in enumerate(rows)])
+        self.s.write("price_quotes", [quote(market="黄金", code="METAL", price="400")])
+        self.s.write("fund_cashflows", [complete("fund_cashflows", id="f", date=END, account_id="A", product="1", amount_cny="20")])
+        self.assertEqual(account_valuations(*self.args())["A"].effective_nav_cny, 1320)
+        self.assertEqual(self.payload()["householdAllocTotalCny"], 1320)
+
+    def test_legacy_read_and_migration(self):
+        self.config("accounts", {"A": dict(kind="wealth")})
+        self.config("cashflow_policy", dict(fund_portfolios=[dict(name="单元", account_id="A", value_cny="50")]))
+        (self.root / "ledger/wealth_holdings.csv").unlink()
+        self.assertEqual(self.s.read("wealth_holdings")[0]["value_amount"], "50")
+        migrated = migrate_legacy_workspace(self.root)
+        self.assertEqual(migrated.read("wealth_holdings")[0]["value_amount"], "50")
+        self.assertNotIn("fund_portfolios", migrated.config("cashflow_policy"))
+
+    def test_fx_never_defaults_to_one(self):
+        self.broker()
+        self.s.write("trades", [trade(currency="USD", market="美股", code="TEST")])
+        self.s.write("asset_snapshots", [snap(currency="USD")])
+        data = counterfactual_report(self.s, through=END)
+        self.assertEqual(data["逐标的复盘"][0]["reason"], "缺汇率")
+        review = cashflow_review(self.s, today=date.fromisoformat(END))
+        self.assertIn("缺汇率", review["全景家庭财务与资金路由"]["路由依据"])
+        self.assertIsNone(MarketData([], []).fx("USD", END))
+        self.assertIsNone(MarketData([], []).fx("CNY", END, "EUR"))
+
+    def test_fees_and_top_five(self):
+        self.broker()
+        self.assertTrue(_detect_behaviors([trade(fee="0.1")], [], END))
+        self.assertFalse(_detect_behaviors([trade(fee="0.09")], [], END))
+        self.s.write("trades", [trade(code=str(123450+i), quantity=str(i), id=str(i)) for i in range(1,8)])
+        self.assertEqual(counterfactual_report(self.s, through=END)["复盘标的"], [str(123450+i) for i in range(7,2,-1)])
+
+    def test_market_and_gate(self):
+        self.broker()
+        row = snap(type="holding", market="黄金", code="METAL", quantity="1")
+        self.assertEqual(normalize_md_row(self.s, "asset_snapshots", row)["code"], "METAL")
+        self.s.write("asset_snapshots", [row])
+        self.assertIn(("黄金","METAL"), Entitlements(self.s).accounts)
+        self.assertNotEqual(reconcile(self.s, [], [trade()])[0][0]["plan_id"], GATE_VIOLATION)
+        self.s.settings["rigor_level"] = "strict"
+        self.assertEqual(reconcile(self.s, [], [trade()])[0][0]["plan_id"], GATE_VIOLATION)
+
+    def test_delivery_ack(self):
+        for enabled, delivered in ((False,False),(True,False),(True,True)):
+            with patch.object(notify, "build", return_value={}), patch.object(notify, "pulse", return_value={"触发信号":[{}]}) as pulse, \
+                 patch.object(notify, "send_macos_notification", return_value=delivered), \
+                 patch.object(notify, "send_email_alert", return_value={"sent":False}):
+                notify.run_watch(self.s, today=date.fromisoformat(END), sync_mail=False, refresh_market=False, notify=enabled)
+                self.assertEqual([c.kwargs["ack"] for c in pulse.call_args_list], [False,True] if delivered else [False])
+
+    def test_cross_epoch_statement_replay(self):
+        self.broker()
+        self.s.write("opening_balances", [opening("cash","100"), opening("holding","50", market="A股",
+                                                 quantity="5", unit_cost="10", code="123456")])
+        file = self.root / "monthly_statement_202401_demo.pdf"
+        file.write_bytes(b"monthly")
+        doc = MagicMock(needs_pass=False)
+        doc.__iter__.return_value = [MagicMock(get_text=lambda _: "证券月结单")]
+        fake = types.SimpleNamespace(open=MagicMock())
+        fake.open.return_value.__enter__.return_value = doc
+        rows = [statements.layouts.TradeRecord("sample", "", "", "", d, d, "A股", "CNY", "买入", "123456",
+                                                "样本", Decimal(1), Decimal(10), Decimal(10), Decimal(0), Decimal(-10),
+                                                order_id=str(i)) for i,d in enumerate(("2024-01-05", T0, "2024-01-15"))]
+        with patch.dict(sys.modules, {"fitz": fake}), patch.object(statements.layouts, "parse_futu_new_trades", return_value=rows):
+            self.assertEqual(statements.import_pdfs(self.s, file)["新增"], 3)
+        self.assertEqual(len(self.s.read("trades")), 3)
+        positions, balances = portfolio(self.s.read("trades"), [], [], self.args()[-2], END, store=self.s)
+        p = next(iter(positions.values()))
+        self.assertEqual((p.shares, p.cost, balances["A","CNY"]), (6, 60, 90))
+        self.assertEqual(Entitlements(self.s).shares("A股","123456","A",END,True)[0], 6)
+
+    def test_snapshot_only_variants(self):
+        self.broker()
+        for row in (snap(type="cash"), snap(type="account_display"), snap(verification_status="provisional_manual")):
+            self.s.write("asset_snapshots", [row])
+            perf = annual_performance(*self.args())
+            self.assertEqual(perf["summaries"]["股票"]["end_nav_cny"], 10000)
+            self.assertIsNone(perf["summaries"]["股票"]["total_pnl_cny"])
+
+    def test_two_fund_platforms(self):
+        self.config("accounts", {k: dict(kind="fund_platform") for k in "AB"})
+        self.s.write("asset_snapshots", [snap(account_id=k, id=k, date=T0) for k in "AB"])
+        self.s.write("fund_cashflows", [complete("fund_cashflows", id="x", account_id="A", date=END, amount_cny="10")])
+        values = account_valuations(*self.args())
+        self.assertEqual(values["A"].effective_nav_cny, 10010)
+        self.assertEqual(values["B"].effective_nav_cny, 10000)
+        perf = annual_performance(*self.args())
+        self.assertEqual(perf["summaries"]["基金"]["end_nav_cny"], 20010)
+        self.assertIsNone(perf["summaries"]["基金"]["total_pnl_cny"])
+
+    def test_unregistered_and_disabled_freshness(self):
+        self.broker()
+        self.config("household", defaults() | dict(enabled_modules={"portfolio":False, "networth":False}))
+        self.s.write("asset_snapshots", [snap(account_id="X"), snap(id="a")])
+        self.assertFalse(self.cli("freshness")["items"])
+
+    def test_fresh_interpreter_with_parent_lock(self):
+        with self.s.lock():
+            self.assertFalse(cloud._build_windows_fresh_subprocess(self.s, "2024-W10", "2024-03"))
+        self.assertTrue((self.root / "reports/dashboard.html").is_file())
+
+    def test_legacy_settings_only(self):
+        config = self.root / "config"
+        (config / "household.json").unlink()
+        (config / "settings.yaml").write_text('{"base_currency":"CNY"}')
+        self.s.write("expenses", [complete("expenses", id="sample")])
+        legacy = Store(self.root)
+        self.assertTrue(legacy.settings["enabled_modules"]["expenses"])
+        self.assertFalse(legacy.settings["git_sync"]["enabled"])
+
+    def test_snapshot_owner_validation(self):
+        self.broker()
+        from open_wealth_os.sync import validate
+        with self.assertRaises(FinanceError):
+            validate(self.s, "asset_snapshots", snap(owner="unknown"))
+
+    def test_opening_mmf(self):
+        self.broker()
+        rows = [opening("cash", "100"), opening("mmf", "800")]
+        self.s.write("opening_balances", rows)
+        self.assertEqual(account_valuations(*self.args())["A"].effective_nav_cny, 900)
+        checks = cash_conservation([], [], [snap(type="cash",amount="100"), snap(id="m",type="mmf",amount="800")],
+                                   END, store=self.s)
+        self.assertEqual(checks[0]["diff"], 0)
+
+    def test_pii_positive_control(self):
+        self.assertTrue(list(matches("synthetic" + chr(64) + "example.invalid")))
+        self.assertTrue(list(matches("/" + "home" + "/sample/file")))
+        self.assertFalse(list(matches("ordinary ledger row")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,4 @@
+/state/
+/raw/
+.env
+.DS_Store

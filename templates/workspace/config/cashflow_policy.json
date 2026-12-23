@@ -1,0 +1,11 @@
+{
+  "broad_index_codes": [],
+  "rigid_subcategories": [],
+  "large_item_threshold_cny": 3000,
+  "target_cash_buffer_months": 6,
+  "target_allocation": {
+    "现金与货基": 0.3,
+    "宽基指数": 0.5,
+    "个股": 0.2
+  }
+}
