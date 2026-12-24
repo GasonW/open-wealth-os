@@ -20,7 +20,7 @@ from .i18n import asset_display
 from .market import refresh
 from .pulse import STATE as PULSE_STATE, pulse
 from .reports import build
-from .statements import import_pdfs, local_statement, pdf_password
+from .statements import import_pdfs, local_statement, pdf_passwords
 from .storage import atomic_write
 
 from .mail import fetch_mail
@@ -117,8 +117,8 @@ def format_alert_lines(store, pulse_result: dict, statement_summary: dict | None
     return lines
 
 
-def _unpack_statements(folder, warnings):
-    password = None
+def _unpack_statements(folder, warnings, store=None):
+    passwords = None
     for archive in folder.rglob("*"):
         if archive.suffix.lower() != ".zip" or archive.with_suffix(".pdf").exists():
             continue
@@ -133,16 +133,37 @@ def _unpack_statements(folder, warnings):
                 target = archive.parent / Path(member).name
                 if target.exists():
                     continue
-                if password is None:
-                    password = pdf_password()
+                if passwords is None:
+                    passwords = pdf_passwords(store=store)
+                data = None
                 with zipfile.ZipFile(archive) as bundle:
-                    data = bundle.read(member, pwd=password.encode() or None)
-                if not data.startswith(b"%PDF-"):
+                    for pwd in [pw.encode() for pw in passwords] + [None]:
+                        try:
+                            data = bundle.read(member, pwd=pwd)
+                            break
+                        except (RuntimeError, NotImplementedError):
+                            continue
+                if not data or not data.startswith(b"%PDF-"):
+                    # Fallback to bsdtar for WinZip AES-256 encrypted archives (compress_type=99).
+                    for pw in [*passwords, ""]:
+                        cmd = ["bsdtar", "-xf", str(archive)]
+                        if pw:
+                            cmd.extend(["--passphrase", pw])
+                        cmd.extend(["-O", "--", member])
+                        try:
+                            proc = subprocess.run(cmd, capture_output=True, timeout=30, check=False)
+                        except (OSError, subprocess.TimeoutExpired):
+                            break
+                        if proc.returncode == 0 and proc.stdout.startswith(b"%PDF-"):
+                            data = proc.stdout
+                            break
+                if not data or not data.startswith(b"%PDF-"):
                     warnings.append(f"{archive.name} 结单解压失败")
                     continue
                 with target.open("xb") as file:
                     file.write(data)
-        except (OSError, RuntimeError, zipfile.BadZipFile):
+        except (OSError, RuntimeError, zipfile.BadZipFile, subprocess.TimeoutExpired):
+            # Never echo exception details because TimeoutExpired argv can contain the passphrase.
             warnings.append(f"{archive.name} 结单解压异常")
 
 
@@ -165,7 +186,7 @@ def run_watch(
         folder = store.root / "raw" / "statements"
         if folder.is_dir():
             try:
-                _unpack_statements(folder, warnings)
+                _unpack_statements(folder, warnings, store=store)
                 if any(p.suffix.lower() == ".pdf" and local_statement(p) for p in folder.rglob("*")):
                     result = import_pdfs(store, folder)
                     for label, key in (("文件导入", "文件导入"), ("新增交易", "新增"),

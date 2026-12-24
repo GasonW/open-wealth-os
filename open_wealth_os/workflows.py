@@ -248,7 +248,7 @@ def sync_statements_workflow(
     folder = store.root / "raw" / "statements"
     import_report = {"文件重复": 0, "文件导入": 0, "文件待核验": [], "新增": 0, "升级": 0, "重复": 0, "新增资金流水": 0, "新增快照": 0}
     if folder.is_dir():
-        _unpack_statements(folder, warnings)
+        _unpack_statements(folder, warnings, store=store)
         if any(p.suffix.lower() == ".pdf" and local_statement(p) for p in folder.rglob("*")):
             import_report = import_pdfs(store, folder, account=account)
             steps.append({"步骤": "PDF解析与快照提取", "结果": import_report})

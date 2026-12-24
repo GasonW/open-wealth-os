@@ -1,7 +1,9 @@
 """Local statement ingestion. Decrypted text and credentials stay in memory."""
 import hashlib
-import re
 import os
+import re
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from calendar import monthrange
@@ -51,9 +53,44 @@ def identity(path):
     return "", period, date
 
 
-def pdf_passwords(keychain=None, provider=""):
-    names = [f"WEALTH_OS_{provider.upper()}_PDF_PASSWORD", "WEALTH_OS_PDF_PASSWORD"]
-    return [os.environ[k] for k in names if os.environ.get(k)]
+def pdf_passwords(keychain=None, provider="", store=None):
+    found = []
+    names = ([f"WEALTH_OS_{provider.upper()}_PDF_PASSWORD"] if provider else []) + ["WEALTH_OS_PDF_PASSWORD"]
+    for key in names:
+        val = os.environ.get(key)
+        if val and val not in found:
+            found.append(val)
+    if sys.platform == "darwin":
+        cfg = {}
+        if store is not None:
+            cfg = {**(store.settings.get("pdf_keychain") or {}),
+                   **(store.config("integrations.local").get("pdf_keychain") or {})}
+        service = cfg.get("service") or "invest-broker-statement-pdf"
+        accounts = list(cfg.get("accounts") or ())
+        if not accounts:
+            accounts = [f"{provider}-pdf-password", "pdf-password"] if provider else ["pdf-password"]
+        candidates = [keychain] if keychain else [None, *(cfg.get("keychain_paths") or ())]
+        for account in accounts:
+            for item in candidates:
+                cmd = [
+                    "security", "find-generic-password",
+                    "-s", service,
+                    "-a", account, "-w",
+                ]
+                if item and Path(item).exists():
+                    cmd.append(str(item))
+                elif item:
+                    continue
+                try:
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    continue
+                if result.returncode == 0 and result.stdout.strip():
+                    pw = result.stdout.rstrip("\r\n")
+                    if pw not in found:
+                        found.append(pw)
+                    break
+    return found
 
 
 def route_account(store, provider, account=None, evidence=""):
@@ -90,8 +127,8 @@ def statement_key(row):
     return row["account_id"], row["provider"], day[1] if day and kind == "daily" else row["period"], kind
 
 
-def pdf_password(keychain=None, provider=""):
-    passwords = pdf_passwords(keychain, provider)
+def pdf_password(keychain=None, provider="", store=None):
+    passwords = pdf_passwords(keychain, provider, store=store)
     return passwords[0] if passwords else ""
 
 
@@ -436,6 +473,8 @@ def import_pdfs(store, path, plan_id=None, keychain=None, account=None):
         "新增": 0, "升级": 0, "重复": 0, "新增资金流水": 0, "新增快照": 0,
     }
     passwords_by_provider = {}
+    done_statuses = {"ingested", "legacy_audited", "ignored"}
+    done_shas = {row["sha256"] for row in manifest.values() if row["status"] in done_statuses}
     keys = {statement_key(row) for row in manifest.values() if row["status"] in {"ingested", "legacy_audited"}}
     extracted_snapshots = []
     for file in sorted(pdfs, key=lambda p: (bool(identity(p)[2]), identity(p)[1], p.name)):
@@ -444,12 +483,34 @@ def import_pdfs(store, path, plan_id=None, keychain=None, account=None):
         sha = digest(file)
         provider, period, day = identity(file)
         alias = f"{provider or 'unknown'}-{day or period or 'undated'}-{sha[:12]}"
+        if account:
+            cur_for_acct = manifest.get((account, sha))
+            pre_prov = provider or statement_feeds(store).get(account, "")
+            pre_key = (account, pre_prov, day or period, "daily" if day else "monthly")
+            if ((cur_for_acct and cur_for_acct["status"] in done_statuses)
+                    or (period and (pre_key in keys or (account, pre_prov, period, "monthly") in keys))):
+                report["文件重复"] += 1
+                continue
+        else:
+            if sha in done_shas:
+                report["文件重复"] += 1
+                continue
+            if provider and period:
+                try:
+                    pre_target = route_account(store, provider, None, file.name)
+                except FinanceError:
+                    pre_target = None
+                if pre_target:
+                    pre_key = (pre_target, provider, day or period, "daily" if day else "monthly")
+                    if pre_key in keys or (pre_target, provider, period, "monthly") in keys:
+                        report["文件重复"] += 1
+                        continue
         target = None
         try:
             with fitz.open(file) as doc:
                 if doc.needs_pass:
                     if provider not in passwords_by_provider:
-                        passwords_by_provider[provider] = pdf_passwords(keychain, provider)
+                        passwords_by_provider[provider] = pdf_passwords(keychain, provider, store=store)
                     if not any(doc.authenticate(pw) for pw in passwords_by_provider[provider]):
                         raise FinanceError("PDF 解密凭证不可用或验证失败")
                 content = "\n".join(page.get_text("text") for page in doc)
@@ -460,7 +521,7 @@ def import_pdfs(store, path, plan_id=None, keychain=None, account=None):
             target = route_account(store, provider, account, file.name + " " + content)
             key = (target, provider, day or period, "daily" if day else "monthly")
             current = manifest.get((target, sha))
-            if ((current and current["status"] in {"ingested", "legacy_audited", "ignored"})
+            if ((current and current["status"] in done_statuses)
                     or key in keys or (target, provider, period, "monthly") in keys):
                 report["文件重复"] += 1
                 continue
@@ -488,6 +549,7 @@ def import_pdfs(store, path, plan_id=None, keychain=None, account=None):
             "sources_manifest", account_id=target or "", sha256=sha, source_alias=alias, type="pdf",
             provider=provider, period=period, status="ingested", trades=len(trades), cashflows=len(flows)
         )
+        done_shas.add(sha)
         keys.add(key)
         report["文件导入"] += 1
         for key, count in counts.items():
