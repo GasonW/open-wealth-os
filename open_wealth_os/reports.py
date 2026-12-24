@@ -339,7 +339,7 @@ def dashboard_data(store, data, market, through, positions, gaps, cards, trades,
     )
     weekly_curve = (
         weekly_household_series(
-            store, through, trades=trades, flows=flows, snapshots=data["asset_snapshots"], market=market
+            store, through, trades=trades, flows=flows, snapshots=data["asset_snapshots"], market=market, explain=True
         )
         if period is None else None
     )

@@ -1,15 +1,17 @@
 """Weekly household net-worth, active-investment, and cumulative-PnL curves with anomaly detection."""
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from .accounts import fund_accounts, included
+from .i18n import account_label, asset_display
 from .wealth import products
 from .opening import epoch, opening_nav
 from .storage import decimal
 from .trades import ZERO, merged_positions, portfolio
-from .valuation import account_valuations, verified_snapshots
+from .valuation import VALUATION_WINDOW_DAYS, account_valuations, verified_snapshots
 
 ANOMALY_FIN_DIFF_CNY = Decimal("50000")
 ANOMALY_FIN_PCT = Decimal("4.0")
@@ -68,11 +70,11 @@ def _describe_scope_change(prev_keys: set[tuple[str, str, bool]], cur_keys: set[
     if removed:
         tags.append(f"-{len(removed)}项")
     if not tags and prev_keys != cur_keys:
-        tags.append("口述→核验校准")
+        tags.append("账户核验状态变化")
     return "口径变更（" + "/".join(tags) + "）" if tags else "口径变更"
 
 
-def _stocks_metrics_at(positions, market, pt_str: str) -> tuple[Decimal, Decimal]:
+def _stocks_metrics_at(positions, market, pt_str: str, detail=None) -> tuple[Decimal, Decimal]:
     """Compute active stock market value and cumulative stock PnL (CNY) as of pt_str."""
     mkt_total = ZERO
     cum_pnl_total = ZERO
@@ -84,18 +86,22 @@ def _stocks_metrics_at(positions, market, pt_str: str) -> tuple[Decimal, Decimal
         val_cny = cur_val * fx if cur_val is not None and fx else None
         if p.shares > ZERO and val_cny is not None:
             mkt_total += val_cny
+        pnl = None
         if not p.missing_fx and not p.missing_cost:
             if p.shares > ZERO:
                 if val_cny is not None:
                     unreal_cny = val_cny - p.cost_cny
-                    cum_pnl_total += p.realized_cny + unreal_cny + p.dividends_cny
+                    pnl = p.realized_cny + unreal_cny + p.dividends_cny
             else:
-                cum_pnl_total += p.realized_cny + p.dividends_cny
+                pnl = p.realized_cny + p.dividends_cny
+        cum_pnl_total += pnl or ZERO
+        if detail is not None:
+            detail[mkt, code, curr] = (p, quote, val_cny, pnl)
     return mkt_total, cum_pnl_total
 
 
 def _fund_and_mmf_metrics_at(
-    store, household: dict, snapshots: list[dict], fund_flows: list[dict], market, pt_str: str
+    store, household: dict, snapshots: list[dict], fund_flows: list[dict], market, pt_str: str, detail=None
 ) -> tuple[Decimal, Decimal]:
     """Compute active fund/WMP/gold/MMF total and non-stock cumulative PnL (CNY) as of pt_str."""
     initial, starts = epoch(store, pt_str)
@@ -112,12 +118,17 @@ def _fund_and_mmf_metrics_at(
             net = sum((decimal(r["amount_cny"]) for r in fund_flows
                        if r["account_id"] == account and starts.get(account, "") < r["date"] <= pt_str), ZERO)
             net += bases.get(account) or ZERO
-            fund_pnl += value - net if net else sum((rv["cum_pnl_cny"] or ZERO for pf, rv in resolved
-                                                     if pf["account_id"] == account), ZERO)
+            pnl = value - net if net else sum((rv["cum_pnl_cny"] or ZERO for pf, rv in resolved
+                                               if pf["account_id"] == account), ZERO)
+            fund_pnl += pnl
+            if detail is not None:
+                detail[account, "基金", ""] = (value, pnl, "")
     for pf, rv in resolved:
         if pf["account_id"] not in funds and pf["account_id"] in present_accounts:
             fund_value += rv["value_cny"] or ZERO
             fund_pnl += rv["cum_pnl_cny"] or ZERO
+            if detail is not None:
+                detail[pf["account_id"], "产品", pf["id"]] = (rv["value_cny"], rv["cum_pnl_cny"], pf["name"])
 
     mmf_val = ZERO
     mmfs = verified_snapshots(snapshots, "mmf", pt_str)
@@ -131,8 +142,112 @@ def _fund_and_mmf_metrics_at(
         fx = market.fx(ccy, pt_str)
         if fx is not None:
             mmf_val += amt * fx
+            if detail is not None:
+                detail[acct, "货基", ccy] = (amt * fx, ZERO, ccy + " 货基")
 
     return fund_value + mmf_val, fund_pnl
+
+
+def _account_parts(rows):
+    # Keep liabilities signed. A household can have multiple properties under one account ID.
+    parts = defaultdict(Decimal)
+    bases = defaultdict(list)
+    for row in rows:
+        kind = row["basis"] if row["basis"] in {"房产", "负债"} else "金融账户"
+        key = row["account_id"], kind
+        parts[key] += row["amount_cny"] or ZERO
+        bases[key].append(row["basis"] if row["amount_cny"] is not None else "缺估值")
+    return parts, {k: sorted(v) for k, v in bases.items()}
+
+
+def _old_quote(day, quote):
+    return quote and (day - date.fromisoformat(quote[0])).days > VALUATION_WINDOW_DAYS
+
+
+def _explain(store, previous, current):
+    """Compare the actual inputs of consecutive observations, without repricing either week.
+
+    Deltas measure changes to the *reported* totals. An item previously omitted
+    for lack of a price has no implicit zero cost or inferred weekly return.
+    """
+    day, rows, equity, funds = current
+    prior_day, prior_rows, prior_equity, prior_funds = previous or current
+    before, old_bases = _account_parts(prior_rows)
+    after, bases = _account_parts(rows)
+    accounts, securities, other = [], [], []
+    coverage_changed = False
+    for key in sorted(before.keys() | after.keys()):
+        acct, kind = key
+        change = after.get(key, ZERO) - before.get(key, ZERO)
+        old, new = old_bases.get(key), bases.get(key)
+        event = ""
+        if not old or not new:
+            event = "新纳入" if new else "移出"
+        elif len(old) != len(new):
+            event = "项目数变化"
+            coverage_changed = True
+        elif old != new:
+            event = "、".join(old) + " → " + "、".join(new)
+            # Switching between a verified NAV and a rolled-forward NAV is
+            # routine. Starting to include cash in a holdings-only view isn't.
+            if {"账本持仓", "缺估值"}.intersection(old + new):
+                coverage_changed = True
+        if change or event:
+            label = account_label(acct, store)
+            accounts.append(dict(name=label if kind == "金融账户" else f"{label} · {kind}",
+                                 kind=kind, delta=_q2(change), event=event))
+
+    stale = missing = refreshed = first_price = 0
+    repriced_pnl = realized = ZERO
+    realized_known = True
+    for key in sorted(prior_equity.keys() | equity.keys()):
+        venue, code, _ = key
+        pos, quote, value, pnl = equity.get(key, (None, None, ZERO, ZERO))
+        prior, old_quote, last_value, last_pnl = prior_equity.get(key, (None, None, ZERO, ZERO))
+        shares, held = pos.shares if pos else ZERO, prior.shares if prior else ZERO
+        if any(p and (p.missing_fx or p.missing_cost) for p in (pos, prior)):
+            realized_known = False
+        realized += (pos.realized_cny if pos else ZERO) - (prior.realized_cny if prior else ZERO)
+        if shares and _old_quote(day, quote):
+            stale += 1
+        if value is None or pnl is None:
+            missing += 1
+        events = []
+        delta = (value or ZERO) - (last_value or ZERO)
+        pnl_delta = (pnl or ZERO) - (last_pnl or ZERO)
+        if held and shares and quote and not old_quote:
+            events.append(f"首次报价 {quote[0]}")
+            first_price += 1
+            repriced_pnl += pnl_delta
+        elif held and shares and old_quote and quote and quote[0] != old_quote[0] and _old_quote(prior_day, old_quote):
+            events.append(f"报价 {old_quote[0]} → {quote[0]}")
+            refreshed += 1
+            repriced_pnl += pnl_delta
+        elif shares and _old_quote(day, quote):
+            events.append(f"沿用 {quote[0]} 报价")
+        if shares != held:
+            events.append(f"持仓 {held.normalize():,f} → {shares.normalize():,f}")
+        if delta or pnl_delta or shares != held:
+            securities.append(dict(name=asset_display(store, code, venue), delta=_q2(delta),
+                                   pnlDelta=_q2(pnl_delta), quantityChanged=shares != held, event=" · ".join(events)))
+
+    for key in sorted(prior_funds.keys() | funds.keys()):
+        acct, kind, _ = key
+        value, pnl, label = funds.get(key, (ZERO, ZERO, ""))
+        old_value, old_pnl, old_label = prior_funds.get(key, (ZERO, ZERO, ""))
+        delta = (value or ZERO) - (old_value or ZERO)
+        pnl_delta = (pnl or ZERO) - (old_pnl or ZERO)
+        event = "新纳入" if key not in prior_funds else "移出" if key not in funds else ""
+        if delta or pnl_delta or event:
+            name = " · ".join(filter(None, (account_label(acct, store), label or old_label)))
+            other.append(dict(name=name, kind=kind, event=event,
+                              delta=_q2(delta), pnlDelta=_q2(pnl_delta)))
+
+    return dict(accounts=accounts, securities=securities, funds=other,
+                stale=stale, missing=missing, refreshed=refreshed, firstPrice=first_price,
+                repricedPnlDelta=_q2(repriced_pnl), coverageChanged=coverage_changed,
+                realizedDelta=_q2(realized) if previous and realized_known else None,
+                holdingsOnly=any(r["basis"] == "账本持仓" for r in rows))
 
 
 def weekly_household_series(
@@ -145,6 +260,7 @@ def weekly_household_series(
     flows=None,
     snapshots=None,
     market=None,
+    explain=False,
 ) -> dict:
     """Compute deterministic weekly household net-worth, investment, and cumulative-PnL progression."""
     from .market import MarketData
@@ -172,6 +288,7 @@ def weekly_household_series(
 
     points = []
     prev_point = None
+    prev_inputs = None
     prev_keys: set[tuple[str, str, bool]] | None = None
 
     for week_label, pt_day in endpoints:
@@ -185,8 +302,11 @@ def weekly_household_series(
         debt = sum((-(a["amount_cny"] or ZERO) for a in hh["accounts"] if a["basis"] == "负债"), ZERO)
         net_worth = hh["total_cny"]
 
-        stocks, stocks_pnl = _stocks_metrics_at({k:v for k,v in positions.items() if included(store,k[0])}, market, pt_str)
-        fund_bond_active, non_stock_pnl = _fund_and_mmf_metrics_at(store, hh, snapshots, fund_flows, market, pt_str)
+        equity, funds = ({}, {}) if explain else (None, None)
+        stocks, stocks_pnl = _stocks_metrics_at(
+            {k: v for k, v in positions.items() if included(store, k[0])}, market, pt_str, equity)
+        fund_bond_active, non_stock_pnl = _fund_and_mmf_metrics_at(
+            store, hh, snapshots, fund_flows, market, pt_str, funds)
         invest_total = stocks + fund_bond_active
         invest_pnl = stocks_pnl + non_stock_pnl
         keys = _scope_keys(hh)
@@ -260,6 +380,10 @@ def weekly_household_series(
             "anomaly": anomaly,
             "anomalyNote": anomaly_note,
         }
+        if explain:
+            inputs = (pt_day, hh["accounts"], equity, funds)
+            point["insight"] = _explain(store, prev_inputs, inputs)
+            prev_inputs = inputs
         points.append(point)
         prev_point = point
         prev_keys = keys

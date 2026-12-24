@@ -9,6 +9,7 @@ from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
+from . import weekly_chart
 from .accounts import account_owner, fund_accounts, included
 from .events import LABELS
 from .i18n import (
@@ -29,7 +30,7 @@ from .signals import gap_matches
 from .storage import decimal
 from .sync import policy_detail_path
 from .trades import ZERO
-from .valuation import mmf_yield, verified_snapshots
+from .valuation import VALUATION_WINDOW_DAYS, mmf_yield, verified_snapshots
 from .wealth import products, split_value
 
 
@@ -1323,35 +1324,6 @@ table.data-table tbody tr:hover {
 .svg-axis { stroke: var(--line); stroke-width: 1.3; }
 .svg-txt { fill: var(--muted-text); font-size: 11px; }
 .svg-val { fill: var(--text); font-size: 11px; font-weight: 600; }
-.weekly-trends {
-  margin-bottom: 14px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-  font-variant-numeric: tabular-nums;
-}
-.trend-card {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.trend-row, .trend-legend {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  color: var(--muted-text);
-  font-size: 11.5px;
-}
-.trend-row { justify-content: space-between; }
-.trend-row strong { color: var(--text); font-size: 13px; }
-.trend-row b { color: var(--text); font-size: 22px; letter-spacing: -.03em; }
-.trend-sub { background: var(--surface-muted); padding: 6px 8px; border-radius: 8px; }
-.trend-legend { margin-top: auto; padding-top: 3px; }
-.trend-legend i { display: inline-block; width: 13px; border-top: 2px solid; vertical-align: middle; margin-right: 4px; }
-.trend-legend span:last-child i { border-top-style: dashed; }
-.weekly-trends .ledger-expand { margin-top: 6px; border: none; background: transparent; padding: 0 4px; }
-.weekly-trends .ledger-expand summary { padding: 5px 0; font-size: 12px; color: var(--muted-text); }
 .timing-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1985,8 +1957,8 @@ def _kpis(payload, scopes):
         wk_suffix = ""
         if sc == "all":
             latest_wk = (payload.get("weeklyCurve") or {}).get("latest") or {}
-            if latest_wk.get("wowFinancialCny") is not None and not latest_wk.get("scopeChanged"):
-                wk_suffix = f' · 周 {_wan_short(latest_wk["wowFinancialCny"], signed=True)}'
+            if latest_wk.get("wowNetWorthCny") is not None and not _week_boundary(latest_wk, 1):
+                wk_suffix = f' · 周 {_wan_short(latest_wk["wowNetWorthCny"], signed=True)}'
         if prop > 0:
             return f'金融 {_wan_short(fin)} · 房净 {_wan_short(heq)}{wk_suffix}'
         if debt > 0:
@@ -2988,149 +2960,152 @@ def _plain_cells(*values):
     return [(_text(value), value) for value in values]
 
 
-def _weekly_path(ys, step):
-    """Monotone cubic Hermite interpolation on equally spaced weekly samples."""
-    changes = [b - a for a, b in zip(ys, ys[1:])]
-    slopes = [changes[0]]
-    for left, right in zip(changes, changes[1:]):
-        slopes.append(2 * left * right / (left + right) if left * right > 0 else 0)
-    slopes.append(changes[-1])
-    path = [f"M0,{ys[0]:.2f}"]
-    for i, y in enumerate(ys[1:]):
-        path.append(f"C{(i + 1/3)*step:.2f},{ys[i] + slopes[i]/3:.2f} "
-                    f"{(i + 2/3)*step:.2f},{y - slopes[i+1]/3:.2f} {(i+1)*step:.2f},{y:.2f}")
-    return " ".join(path)
+def _week_boundary(point, drawer):
+    info = point.get("insight", {})
+    if point.get("scopeChanged") or info.get("refreshed") or info.get("firstPrice"):
+        return True
+    if drawer == 1:
+        return info.get("coverageChanged", False)
+    return any(r["event"] and r["kind"] != "货基" for r in info.get("funds", ()))
 
 
-def _weekly_svg(pts, series, label, *, drawer, pnl=False):
-    width = 232
-    step = width / (len(pts) - 1)
-    values = [[float(p[key]) for p in pts] for key, _, _ in series]
-    low, high = min(map(min, values)), max(map(max, values))
-    if pnl:
-        low, high = min(low, 0), max(high, 0)
-    if high == low:
-        low, high = low - 1, high + 1
+def _week_context(point, drawer):
+    info = point.get("insight", {})
+    notes = []
+    if info.get("refreshed"):
+        notes.append(f'{info["refreshed"]} 只股票更新了旧报价')
+    if info.get("firstPrice"):
+        notes.append(f'{info["firstPrice"]} 只持仓首次有报价')
+    if point.get("scopeChanged"):
+        added = [r["kind"] for r in info.get("accounts", ()) if r["event"] == "新纳入"]
+        if drawer == 1 and added:
+            labels = [k for k in ("房产", "负债") if k in added]
+            if "金融账户" in added:
+                labels.append(f'{added.count("金融账户")} 个金融账户')
+            notes.append("本周纳入" + "、".join(labels))
+        else:
+            notes.append("账户统计范围或核验状态变化")
+    if drawer != 1:
+        new = [r for r in info.get("funds", ()) if r["event"] == "新纳入" and r["kind"] != "货基"]
+        if new:
+            notes.append(f"新增 {len(new)} 项基金理财记录")
+    if _week_boundary(point, drawer):
+        if not notes:
+            notes.append("统计项目变化")
+        notes.insert(0, "统计基础变化，不能按单周盈亏解读")
+    if info.get("stale"):
+        notes.append(f'{info["stale"]} 只持仓沿用超过 {VALUATION_WINDOW_DAYS} 天的报价')
+    if info.get("missing"):
+        notes.append(f'{info["missing"]} 只证券估值或成本不完整')
+    if drawer == 1 and info.get("holdingsOnly"):
+        notes.append("部分账户只计持仓，卖出后的现金可能未计入")
+    if drawer == 1 and point.get("anomaly"):
+        notes.append(point.get("anomalyNote") or "金融资产异动，原因待核")
+    return "。".join(notes) + ("。" if notes else "")
 
-    def ordinate(value):
-        return 16 + 116 * (high - value) / (high - low)
 
-    base = ordinate(0) if pnl else 144
-    grad = f"wk-gradient-d{drawer}"
-    parts = [f'<svg class="perf-svg" viewBox="-6 0 318 168" role="img" aria-label="{label}">',
-             '<defs>']
-    color = series[0][2]
-    parts.append(f'<linearGradient id="{grad}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="144">'
-                 f'<stop stop-color="{color}" stop-opacity=".24"/>'
-                 f'<stop offset="{base/144}" stop-color="{color}" stop-opacity=".015"/>')
-    if pnl:
-        parts.append(f'<stop offset="{base/144}" stop-color="#ef5350" stop-opacity=".015"/>'
-                     '<stop offset="1" stop-color="#ef5350" stop-opacity=".24"/>')
-    parts.append('</linearGradient></defs>')
-    for y in (16, 45, 74, 103, 132):
-        if not pnl or abs(y - base) > 8:
-            parts.append(f'<path d="M0 {y}H{width}" stroke="var(--line)" opacity=".58"/>')
-    if pnl:
-        parts.append(f'<path d="M0 {base}H{width}" stroke="var(--muted-text)" stroke-dasharray="4 4"/>'
-                     f'<text x="9" y="{base-4}" class="svg-txt">0</text>')
-    for i, point in enumerate(pts):
-        if point.get("scopeChanged"):
-            parts.append(f'<path d="M{i*step} 6V144" stroke="var(--accent-color)" opacity=".45" '
-                         f'stroke-dasharray="3 4"><title>{_escape(point.get("scopeNote") or "口径变更")}</title></path>')
+def _week_drivers(point, drawer):
+    info = point.get("insight", {})
+    key = "pnlDelta" if drawer == 3 else "delta"
+    items = info.get("accounts", []) if drawer == 1 else info.get("securities", []) + info.get("funds", [])
+    title = ("账户对净资产的影响", "持仓市值变动", "累计损益变动来源")[drawer-1]
 
-    ends = []
-    for j, ((key, name, color), data) in enumerate(zip(series, values)):
-        ys = list(map(ordinate, data))
-        path = _weekly_path(ys, step)
-        if j == 0:
-            area = f"{path} L{width},{base} H0 Z"
-            parts.append(f'<path d="{area}" fill="url(#{grad})"/>')
-        dash = ' stroke-dasharray="4 4" opacity=".85"' if j == len(series) - 1 else ""
-        parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-width="{2.6 if not j else 1.9}" '
-                     f'stroke-linecap="round"{dash}/>')
-        for i, (point, y) in enumerate(zip(pts, ys)):
-            x = i * step
-            anomaly = key == "financialCny" and point.get("anomaly")
-            last = i == len(pts) - 1
-            if last or anomaly:
-                ring = "#ef4444" if anomaly else color
-                parts.append(f'<circle cx="{x}" cy="{y}" r="6" fill="{ring}" fill-opacity=".16" '
-                             f'stroke="{ring}" stroke-opacity="{1 if anomaly else .2}"/>')
-            if last or anomaly or step >= 12:
-                note = point.get("anomalyNote") if anomaly else ""
-                parts.append(f'<circle cx="{x}" cy="{y}" r="{3.5 if last else 2.3}" fill="{color}" '
-                             f'stroke="var(--surface)" stroke-width="1.4"><title>{_escape(point["date"])} '
-                             f'{name} {_money(data[i])} {_escape(note or "")}</title></circle>')
-        ends.append((ys[-1], color, _wan_short(data[-1])))
+    def line(row):
+        extra = f'<small>{_escape(row["event"])}</small>' if row["event"] else ""
+        return (f'<div class="wk-line"><span>{_escape(row["name"])}{extra}</span>'
+                f'<b class="{_pnl(row[key])}">{_money(row[key], 2, signed=True)}</b></div>')
 
-    previous = -12
-    for i, (y, color, value) in enumerate(sorted(ends)):
-        cy = min(max(y, previous + 22), 134 - 22 * (len(ends) - 1 - i))
-        previous = cy
-        parts.append(f'<path d="M236 {y}L244 {cy}" stroke="{color}" opacity=".55"/>'
-                     f'<rect x="244" y="{cy-9}" width="67" height="18" rx="9" fill="{color}" fill-opacity=".13"/>'
-                     f'<text x="277.5" y="{cy+4}" text-anchor="middle" class="svg-val">{value}</text>')
-    for i in sorted({0, (len(pts) - 1) // 2, len(pts) - 1}):
-        anchor = "start" if i == 0 else "end" if i == len(pts) - 1 else "middle"
-        parts.append(f'<text x="{i*step}" y="161" class="svg-txt" text-anchor="{anchor}">'
-                     f'{_escape(pts[i]["date"][5:].replace("-", "/"))}</text>')
-    return "".join(parts) + "</svg>"
+    rows = [line(r) for r in sorted(items, key=lambda r: -abs(r[key])) if r[key]]
+    if not rows:
+        return ""
+    body = f'<div class="wk-rule"><strong>{title}</strong></div>' + "".join(rows[:3])
+    if len(rows) > 3:
+        body += f'<details><summary>其余 {len(rows)-3} 项</summary>{"".join(rows[3:])}</details>'
+    if drawer == 1 and info.get("holdingsOnly"):
+        # A sale can lower the securities-only NAV without an equivalent loss.
+        changed = [r for r in info.get("securities", ()) if r.get("quantityChanged")]
+        if changed:
+            body += '<div class="wk-rule">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed))
+    return body
 
 
 def _weekly_trend(pts, drawer):
-    latest = pts[-1]
     stocks = ("stocksCny", "直持股票", "var(--chart-c)")
     pnl = drawer == 3
     if drawer == 1:
         title, change = "家庭资产周度曲线", "wowNetWorthCny"
         series = [("netWorthCny", "家庭净资产", "var(--accent-color)"),
                   ("financialCny", "金融资产", "var(--chart-b)"), stocks]
-        sub = "竖虚线标记口径变更，红圈标记金融资产异动"
     elif drawer == 2:
         title, change = "在持投资周度曲线", "wowInvestCny"
         series = [("investTotalCny", "在持投资合计", "var(--accent-color)"), stocks]
-        financial = latest["financialCny"]
-        share = f'{latest["investTotalCny"] / financial:.1%}' if financial > 0 else "—"
-        sub = f"占金融资产 {share}"
     else:
         title, change = "投资累计损益周度曲线", "wowPnlCny"
         series = [("investPnlCny", "全家庭累计损益", "var(--chart-b)"),
                   ("stocksPnlCny", "直持股票累计损益", "var(--chart-c)")]
-        sub = "灰虚线为零轴"
 
     def delta(point, key=change):
-        if point.get("scopeChanged"):
-            return _escape(point.get("scopeNote") or "口径变更")
         diff = point.get(key)
         if diff is None:
             return "基期"
         pct = point.get(key.removesuffix("Cny") + "Pct")
-        suffix = f" ({pct:+.1f}%)" if pct is not None else ""
-        return f'<span class="{_pnl(diff)}">{_money(diff, signed=True)}{suffix}</span>'
+        info = point.get("insight", {})
+        limited = _week_boundary(point, drawer) or info.get("stale") or info.get("missing")
+        suffix = f" ({pct:+.1f}%)" if pct is not None and not limited else ""
+        label = "账面差额" if limited else "较上周"
+        return f'{label} <b class="{"" if limited else _pnl(diff)}">{_money(diff, 2, signed=True)}{suffix}</b>'
 
     legend = "".join(f'<span><i style="color:{color}"></i>{name}</span>' for _, name, color in series)
+
+    def reading(point):
+        amount = _money(point[series[0][0]], 2, signed=pnl)
+        head = (f'<div class="wk-price"><strong>{amount}</strong><span>{delta(point)}</span></div>'
+                f'<div class="wk-legend"><span class="wk-solo">{series[0][1]}</span>'
+                f'<div class="wk-multi">{legend}</div></div>')
+        facts = point.get("insight", {})
+        lines = []
+        for key, name, _ in series[1:]:
+            lines.append((name, _money(point[key], 2, signed=pnl)))
+        if drawer == 2:
+            lines.append(("基金理财等", _money(point["fundBondActiveCny"], 2)))
+            if point["financialCny"] > 0:
+                lines.append(("占金融资产", f'{point["investTotalCny"] / point["financialCny"]:.1%}'))
+        if drawer == 3:
+            other = Decimal(str(point["investPnlCny"])) - Decimal(str(point["stocksPnlCny"]))
+            lines.append(("基金理财等累计损益", _money(other, 2, signed=True)))
+            if facts.get("refreshed") or facts.get("firstPrice"):
+                lines.append(("更新及补齐报价的股票 · 损益差额", _money(facts["repricedPnlDelta"], 2, signed=True)))
+            if facts.get("realizedDelta") is not None:
+                lines.append(("本周股票卖出已实现损益", _money(facts["realizedDelta"], 2, signed=True)))
+        elif point.get("wowPnlCny") is not None:
+            lines.append(("同期投资损益变化", _money(point["wowPnlCny"], 2, signed=True)))
+        note = _week_context(point, drawer)
+        explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""
+        if not note and drawer != 3:
+            explanation = "<p>资产变化还会受资金进出影响。</p>"
+        info = explanation + "".join(f'<div class="wk-line"><span>{k}</span><b>{v}</b></div>' for k, v in lines)
+        return head, info + _week_drivers(point, drawer)
+
+    cuts = [_week_boundary(p, drawer) for p in pts]
+    chart = weekly_chart.chart(pts, series, title, drawer, cuts, reading)
     headers = ["截至日", *(name for _, name, _ in series), "本周变动"]
     rows = []
-    for point in reversed(pts[-16:]):
-        values = [_money(point[key], signed=pnl) for key, _, _ in series]
+    for point in reversed(pts):
+        values = [_money(point[key], 2, signed=pnl) for key, _, _ in series]
         row = [_escape(point["date"]), *values, delta(point)]
         if drawer == 1:
-            financial_delta = "—" if point.get("scopeChanged") else delta(point, "wowFinancialCny")
+            financial_delta = delta(point, "wowFinancialCny")
             if point.get("anomaly"):
-                financial_delta += f'<br><span class="badge badge-danger" title="{_escape(point.get("anomalyNote") or "")}">异常波动</span>'
+                financial_delta += '<br><span class="badge badge-danger">异常波动</span>'
             row.append(financial_delta)
+        row.append(_escape(_week_context(point, drawer)) or "—")
         rows.append(row)
     if drawer == 1:
         headers.append("金融周环比")
-    amount = _money(latest[series[0][0]], signed=pnl)
+    headers.append("数据说明")
     return (
-        '<div class="weekly-trends only-all"><article class="trend-card">'
-        f'<div class="trend-row"><strong>{title}</strong>{_escape(latest["date"])}</div>'
-        f'<div class="trend-row"><b>{amount}</b></div>'
-        f'<div class="trend-row trend-sub"><span>{sub}</span><span>本周变动 {delta(latest)}</span></div>'
-        f'<div class="trend-legend">{legend}</div>'
-        + _weekly_svg(pts, series, title, drawer=drawer, pnl=pnl) + '</article>'
-        f'<details class="ledger-expand"><summary>逐周明细表 · 近 {len(rows)} 周</summary>'
+        f'<div class="weekly-trends only-all">{chart}'
+        f'<details class="ledger-expand"><summary>逐周明细表 · {len(rows)} 周</summary>'
         + _table(headers, rows) + '</details></div>'
     )
 
@@ -3860,7 +3835,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{_escape(title)}</title>
-<style>{DASHBOARD_CSS}{ONBOARDING_BANNER_CSS}{state_css}{EXPENSE_CLEAN_CSS}</style>
+<style>{DASHBOARD_CSS}{weekly_chart.CSS}{ONBOARDING_BANNER_CSS}{state_css}{EXPENSE_CLEAN_CSS}</style>
 </head>
 <body class="{body_class}">
 <div class="app-state">
@@ -3888,6 +3863,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
   </main>
 </div>
 {DASHBOARD_SCRIPT}
+<script>{weekly_chart.SCRIPT}</script>
 </body>
 </html>
 '''

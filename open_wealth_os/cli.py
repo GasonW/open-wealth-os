@@ -348,7 +348,7 @@ def run(store,args):
                                   (args.through or today).isoformat())
     if command == "networth-weekly":
         through = (args.through or today).isoformat()
-        return weekly_household_series(store, through, max_weeks=max(2, args.weeks))
+        return weekly_household_series(store, through, max_weeks=max(2, args.weeks), explain=True)
     if command == "gap":
         if args.gap_command == "list":
             items = list_gaps(store, include_resolved=args.all, through=today)

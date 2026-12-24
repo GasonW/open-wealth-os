@@ -161,9 +161,10 @@ def status(store, through):
         "家庭参考净资产": {
             **{k: plain_number(household[field]) for k, field in
                (("净资产", "total_cny"), ("已核验", "verified_cny"), ("待核", "provisional_cny"))},
-            **({"周环比": f'{weekly["latest"]["wowFinancialCny"]:+,.2f} ({weekly["latest"]["wowFinancialPct"]:+.2f}%)'}
-               if weekly.get("latest") and weekly["latest"].get("wowFinancialCny") is not None
-               and weekly["latest"].get("wowFinancialPct") is not None and not weekly["latest"].get("scopeChanged") else {}),
+            **{label: f'{weekly["latest"][key+"Cny"]:+,.2f} ({weekly["latest"][key+"Pct"]:+.2f}%)'
+               for label, key in (("周环比", "wowNetWorth"), ("金融资产周环比", "wowFinancial"))
+               if weekly.get("latest") and not weekly["latest"].get("scopeChanged")
+               and weekly["latest"].get(key+"Cny") is not None and weekly["latest"].get(key+"Pct") is not None},
         },
         "在持证券汇总": {"总市值": plain_number(total), "累计损益": plain_number(sum(pnl, ZERO)),
                    "缺估值": len(open_rows) - len(ranked), "缺损益": len(open_rows) - len(pnl),

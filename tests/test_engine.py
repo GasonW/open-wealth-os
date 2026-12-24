@@ -16,6 +16,8 @@ from open_wealth_os import cloud, notify, statements
 from open_wealth_os.accounts import defaults
 from open_wealth_os.cashflow_review import cashflow_review
 from open_wealth_os.counterfactual import counterfactual_report, _detect_behaviors
+from open_wealth_os.dashboard_html import _weekly_trend
+from open_wealth_os.briefs import status
 from open_wealth_os.events import Entitlements
 from open_wealth_os.market import MarketData
 from open_wealth_os.migration import migrate_legacy_workspace
@@ -27,6 +29,7 @@ from open_wealth_os.sync import normalize_md_row
 from open_wealth_os.trades import GATE_VIOLATION, portfolio, reconcile
 from open_wealth_os.valuation import account_valuations
 from open_wealth_os.wealth import products
+from open_wealth_os.weekly_curve import weekly_household_series
 from scripts.check_pii import matches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +113,86 @@ class Engine(unittest.TestCase):
         self.assertFalse(self.cli("build")["同步告警"])
         self.assertNotIn("owner-switch", (self.root / "reports/dashboard.html").read_text())
         self.assertFalse(self.cli("cloud-sync")["已推送远端"])
+
+    def test_weekly_coverage_and_signed_debt(self):
+        self.config("accounts", {"A": dict(kind="bank", name="A <test>"), "H": dict(kind="household")})
+        self.s.write("asset_snapshots", [
+            snap(date="2024-01-07", amount="100000", type="cash"),
+            snap(id="h", date="2024-02-25", account_id="H", type="property", amount="800000"),
+            snap(id="m", date="2024-02-25", account_id="H", type="liability", amount="300000"),
+            snap(id="m2", account_id="H", type="liability", amount="299000"),
+            snap(id="a", type="cash", amount="101000"),
+        ])
+        result = self.cli("networth-weekly", "--through", END)
+        clean = weekly_household_series(self.s, END)
+        pts = result["points"]
+        self.assertEqual([{k: v for k, v in p.items() if k != "insight"} for p in pts], clean["points"])
+        self.assertTrue(pts[-3]["scopeChanged"])
+        self.assertFalse(pts[-3]["anomaly"])
+        self.assertEqual(pts[-3]["wowNetWorthCny"], 500000)
+        self.assertEqual(pts[-1]["wowNetWorthCny"], 2000)
+        self.assertEqual(pts[-1]["wowFinancialCny"], 1000)
+        self.assertEqual(sum(r["delta"] for r in pts[-1]["insight"]["accounts"]), 2000)
+        summary = status(self.s, END)["家庭参考净资产"]
+        self.assertIn("+2,000.00", summary["周环比"])
+        self.assertIn("+1,000.00", summary["金融资产周环比"])
+        html = _weekly_trend(pts, 1)
+        self.assertIn("近期 3 周", html)
+        self.assertIn("本周纳入房产、负债", html)
+        self.assertIn("账面差额 <b class=\"\">+¥500,000.00", html)
+        self.assertIn("A &lt;test&gt;", html)
+        self.assertNotIn("A <test>", html)
+        # A single new-scope observation is a point, never a line back to the prior total.
+        first = _weekly_trend(pts[:-2], 1).split('id="wk-d1-r1"')[0]
+        self.assertIn("近期 1 周", first)
+        self.assertNotIn('stroke-linejoin="round"', first)
+        self.assertNotIn("家庭净资产 100,000.00", first)
+        self.assertIn("家庭净资产 600,000.00", first)
+
+    def test_weekly_stale_and_first_quotes_do_not_become_weekly_returns(self):
+        self.broker()
+        self.s.write("asset_snapshots", [snap(date=T0, type="cash", amount="100")])
+        self.s.write("trades", [trade(), trade(id="order2", code="234567", broker_order_id="ref2")])
+        self.s.write("price_quotes", [
+            quote(as_of_date=T0, price="50"), quote(as_of_date="2024-03-01", price="15"),
+            quote(as_of_date="2024-03-01", code="234567", price="12"),
+            quote(price="14"), quote(code="234567", price="13"),
+        ])
+        pts = weekly_household_series(self.s, END, explain=True)["points"]
+        self.assertEqual(pts[-3]["insight"]["stale"], 1)
+        self.assertEqual(pts[-3]["insight"]["missing"], 1)
+        reset = pts[-2]["insight"]
+        self.assertEqual((reset["refreshed"], reset["firstPrice"]), (1, 1))
+        self.assertEqual(reset["repricedPnlDelta"], -66)
+        self.assertEqual(reset["realizedDelta"], 0)
+        self.assertEqual(pts[-1]["wowPnlCny"], 0)
+        self.assertEqual(pts[-1]["insight"]["refreshed"], 0)
+        html = _weekly_trend(pts, 3)
+        self.assertIn("近期 2 周", html)
+        self.assertIn("报价 2024-01-10 → 2024-03-01", html)
+        self.assertIn("首次报价 2024-03-01", html)
+        self.assertIn("不能按单周盈亏解读", html)
+        self.assertIn('for="wk-d3-r1-7">最大下降', html)
+
+    def test_weekly_sale_and_anomaly_remain_traceable(self):
+        self.broker()
+        self.s.write("asset_snapshots", [snap(date=T0, account_id="B", type="cash", amount="1")])
+        self.s.write("trades", [
+            trade(quantity="10000"), trade(id="sale", trade_date="2024-03-06", side="SELL",
+                                            quantity="6000", price="9", broker_order_id="sale"),
+        ])
+        self.s.write("price_quotes", [quote(as_of_date="2024-03-01", price="10"), quote(price="10")])
+        curve = weekly_household_series(self.s, END, explain=True)
+        last = curve["latest"]
+        self.assertTrue(last["anomaly"])
+        self.assertEqual(last["wowNetWorthCny"], -60000)
+        self.assertEqual(last["insight"]["realizedDelta"], -6000)
+        self.assertTrue(last["insight"]["holdingsOnly"])
+        markup = _weekly_trend(curve["points"], 1)
+        self.assertIn("持仓 10,000 → 4,000", markup)
+        self.assertIn("卖出后的现金可能未计入", markup)
+        self.assertIn("异常波动", markup)
+        self.assertIn('stroke="#ef4444"', markup)
 
     def test_workspace_precedence(self):
         with patch("pathlib.Path.cwd", return_value=self.root / "ledger"), patch("pathlib.Path.home", return_value=self.root):
