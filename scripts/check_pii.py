@@ -55,6 +55,16 @@ def matches(raw):
                     return
 
 
+def public_install_line(rel, line):
+    # The public repository owner is part of the literal clone URL. Match only
+    # that exact command in the installation guides. Never exempt a username.
+    if rel.as_posix() not in {"README.md", "skills/open-wealth-os/references/connect-cards.md"}:
+        return False
+    match = re.fullmatch(r"(?:> +)?git clone (https://github\.com/[^/\s]+/open-wealth-os\.git) ~/.local/share/open-wealth-os", line)
+    return bool(match and hashlib.sha256(match[1].encode()).hexdigest() ==
+                "7debe2e2fd367c46e55b6fb17e299cd718d2241fbe7389dbbb5a05ce1a7b82ec")
+
+
 def scan(root):
     scanned = 0
     hits = 0
@@ -80,6 +90,8 @@ def scan(root):
             hits += 1
             continue
         for line, raw in enumerate(content.splitlines(), 1):
+            if public_install_line(rel, raw):
+                continue
             for label in matches(raw):
                 print("FAIL", rel if safe_name else "[redacted]", line, label)
                 hits += 1

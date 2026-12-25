@@ -12,10 +12,13 @@ Open WealthOS 是一套**代码与个人数据彻底物理分离**的个人/家�
 ### 1. 安装引擎与 Agent Skill（仅需 Python 3.10+，零 `pip` 依赖）
 
 ```sh
-git clone <OPEN_WEALTH_OS_REPO_URL> ~/.local/share/open-wealth-os
+git clone https://github.com/GasonW/open-wealth-os.git ~/.local/share/open-wealth-os
 ~/.local/share/open-wealth-os/scripts/install_cli.sh
 ~/.local/share/open-wealth-os/scripts/install_skill.sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
+
+已按上面的方式安装过，可以用 `git -C ~/.local/share/open-wealth-os pull --ff-only` 更新引擎和技能。个人账本放在独立的工作区。新开终端时如果找不到 `fin`，请将 `~/.local/bin` 加入 PATH。
 
 > 想先不填真实数据、看一套完整的合成演示看板？运行两行即可体验：
 > ```sh
@@ -118,6 +121,8 @@ fin counterfactual                          # 自动选取核心交易标的做�
 补行情可以加 `--start YYYY-MM-DD` 和 `--through YYYY-MM-DD` 限定日期。命令按代码向腾讯财经查询未复权日线，按已记录的份额或克数向东方财富、上海黄金交易所查询基金单位净值和黄金收盘价。请求不带账户、数量或金额。预览只写本机行情缓存。任一标的请求失败时整批不入账，同日旧记录有差异时保留原记录并报告数量。按账本中的拆股和分红记录计算，请另行核对这些记录及历史汇率。
 
 遇到长假，可在私有工作区的 `config/market_calendar.json` 按市场填写「最后交易日 → 休市截止日」映射，例如 `{"A股":{"2024-02-08":"2024-02-18"}}`。仅匹配该交易日的报价可以在休市期内继续使用，不补写虚构的交易日。
+
+排查宽基停更时，可在引擎目录运行 `python3 -B scripts/check_market_sources.py --benchmarks SPY QQQ`，只读对照两路公开行情和分红。详见[六只 ETF 实测与容灾建议](MARKET_RESILIENCE.md)。该工具不读取账本，也不自动切换正式数据源。
 
 ### 多周期巡检与定时调度
 ```sh

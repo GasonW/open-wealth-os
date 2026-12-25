@@ -21,9 +21,10 @@ fin connect-card --target <doubao|claude|codex|t3|generic>
 > 请帮我在这台环境里接入我的个人 Open WealthOS 财务账本，按下面 3 步做：
 > 1. **安装引擎与技能**：
 >    ```bash
->    git clone <OPEN_WEALTH_OS_ENGINE_URL> ~/.local/share/open-wealth-os
+>    git clone https://github.com/GasonW/open-wealth-os.git ~/.local/share/open-wealth-os
 >    ~/.local/share/open-wealth-os/scripts/install_cli.sh
 >    ~/.local/share/open-wealth-os/scripts/install_skill.sh
+>    export PATH="$HOME/.local/bin:$PATH"
 >    ```
 > 2. **拉取我的私有数据工作区**（如需要 Git 授权，请向我安全索要私有仓凭据，切勿打印或写入仓库）：
 >    ```bash
@@ -45,8 +46,10 @@ fin connect-card --target <doubao|claude|codex|t3|generic>
 > 请帮我接入存放在个人飞书空间里的 Open WealthOS 账本：
 > 1. **安装 Open WealthOS 引擎与飞书官方 `lark-cli`**：
 >    ```bash
->    git clone <OPEN_WEALTH_OS_ENGINE_URL> ~/.local/share/open-wealth-os
+>    git clone https://github.com/GasonW/open-wealth-os.git ~/.local/share/open-wealth-os
 >    ~/.local/share/open-wealth-os/scripts/install_cli.sh
+>    ~/.local/share/open-wealth-os/scripts/install_skill.sh
+>    export PATH="$HOME/.local/bin:$PATH"
 >    npm install -g @larksuite/cli@latest
 >    ```
 > 2. **登录我的个人飞书账号**（请引导我完成浏览器 OAuth 授权，确认是个人空间而非公司空间）：

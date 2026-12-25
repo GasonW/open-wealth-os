@@ -30,7 +30,7 @@ from open_wealth_os.trades import GATE_VIOLATION, portfolio, reconcile
 from open_wealth_os.valuation import account_valuations
 from open_wealth_os.wealth import products
 from open_wealth_os.weekly_curve import weekly_household_series, weekly_stock_series
-from scripts.check_pii import matches
+from scripts.check_pii import matches, public_install_line
 
 ROOT = Path(__file__).resolve().parents[1]
 T0, END = "2024-01-10", "2024-03-10"
@@ -582,6 +582,17 @@ with s.transaction("cashflows","trades"):
         self.assertTrue(list(matches("synthetic" + chr(64) + "example.invalid")))
         self.assertTrue(list(matches("/" + "home" + "/sample/file")))
         self.assertFalse(list(matches("ordinary ledger row")))
+
+    def test_install_guides_use_only_the_exact_public_clone_command(self):
+        for name, count in (("README.md", 1), ("skills/open-wealth-os/references/connect-cards.md", 2)):
+            lines = [line for line in (ROOT / name).read_text().splitlines() if "git clone " in line]
+            self.assertEqual(len(lines), count)
+            for line in lines:
+                self.assertTrue(public_install_line(Path(name), line))
+                self.assertFalse(public_install_line(Path("other.md"), line))
+                self.assertFalse(public_install_line(Path(name), line + " # extra"))
+                self.assertFalse(public_install_line(Path(name), line.replace("github.com/", "github.com/x")))
+                self.assertFalse(public_install_line(Path(name), line.replace("open-wealth-os.git", "private.git")))
 
 
 if __name__ == "__main__":
