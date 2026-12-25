@@ -237,8 +237,9 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
             else:
                 amount_cny = cny
             owner = (selected[0].get("owner") if selected else None) or account_owner(store, account)
+            item_code = selected[0].get("code", "") if len(selected) == 1 else ""
             summary["accounts"].append({"account_id": account, "owner": owner, "account": label, "basis": basis,
-                                        "amount_cny": amount_cny, "verified": is_verified, "note": note})
+                                        "code": item_code, "amount_cny": amount_cny, "verified": is_verified, "note": note})
             summary["verified_cny" if is_verified else "provisional_cny"] += cny or ZERO
 
         value = valuations.get(account)

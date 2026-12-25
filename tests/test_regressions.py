@@ -232,6 +232,54 @@ class Regressions(unittest.TestCase):
         self.assertEqual(res, {"demo_mail": {"附件": 0}})
         self.assertFalse((self.root / "raw" / "statements" / sha / "bank_export.zip").exists())
 
+    def test_short_item_label_and_weekly_delta_breakdown(self):
+        from open_wealth_os.dashboard_html import _short_item_label, _weekly_trend
+        self.assertEqual(
+            _short_item_label({"code": "HOME_A", "note": "某市某区120平自住房保守估值（说明）"}, "房产", {"HOME_A": "北城房产"}),
+            "北城房产",
+        )
+        self.assertNotIn("保守估值", _short_item_label({"code": "", "note": "测试住宅保守估值（说明）"}, "房产"))
+        pts = [
+            {
+                "week": "2026-W51", "date": "2026-12-20",
+                "netWorthCny": 100000.0, "financialCny": 60000.0, "propertyCny": 50000.0, "debtCny": 10000.0,
+                "stocksCny": 40000.0, "fundBondActiveCny": 15000.0, "investTotalCny": 55000.0,
+                "stocksPnlCny": 2000.0, "investPnlCny": 2500.0, "accountCount": 2,
+                "wowNetWorthCny": None, "wowNetWorthPct": None, "wowFinancialCny": None, "wowFinancialPct": None,
+                "wowInvestCny": None, "wowInvestPct": None, "wowPnlCny": None,
+                "scopeChanged": False, "scopeNote": "", "anomaly": False, "anomalyNote": "",
+                "insight": {"accounts": [], "securities": [], "funds": []},
+            },
+            {
+                "week": "2026-W52", "date": "2026-12-25",
+                "netWorthCny": 102000.0, "financialCny": 61000.0, "propertyCny": 50000.0, "debtCny": 9000.0,
+                "stocksCny": 42000.0, "fundBondActiveCny": 13500.0, "investTotalCny": 55500.0,
+                "stocksPnlCny": 3500.0, "investPnlCny": 4000.0, "accountCount": 2,
+                "wowNetWorthCny": 2000.0, "wowNetWorthPct": 2.0, "wowFinancialCny": 1000.0, "wowFinancialPct": 1.67,
+                "wowInvestCny": 500.0, "wowInvestPct": 0.91, "wowPnlCny": 1500.0,
+                "scopeChanged": False, "scopeNote": "", "anomaly": False, "anomalyNote": "",
+                "insight": {
+                    "accounts": [{"name": "券商A", "kind": "金融账户", "delta": 1000.0, "event": ""}],
+                    "securities": [
+                        {"name": "示例股A", "delta": -5000.0, "pnlDelta": 1500.0, "quantityChanged": True, "event": "持仓 100 → 0"},
+                    ],
+                    "funds": [],
+                },
+            },
+        ]
+        d1 = _weekly_trend(pts, 1)
+        d2 = _weekly_trend(pts, 2)
+        d3 = _weekly_trend(pts, 3)
+        self.assertIn("投资盈亏", d1)
+        self.assertIn("还贷降债", d1)
+        self.assertIn("按账户明细", d1)
+        self.assertIn("市场盈亏", d2)
+        self.assertIn("资金净进出", d2)
+        self.assertIn('<b class="">-¥5,000.00</b>', d2)  # neutral color on sold position
+        self.assertIn("股票盈亏", d3)
+        self.assertIn("基金理财盈亏", d3)
+        self.assertIn("标的贡献明细", d3)
+
 
 if __name__ == "__main__":
     unittest.main()

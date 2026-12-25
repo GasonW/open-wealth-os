@@ -742,6 +742,7 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
         householdAllocTotalCny=alloc["all"]["totalCny"],
         householdAllocAsOf=fund_lookthrough_as_of or through,
         allocByOwner=alloc, ownerViews=views,
+        itemLabels=store.settings.get("item_labels") or {},
         fundAndBondItems=items, fundAndBondActiveCny=views["all"]["fundBondActiveCny"],
         bondLookthroughCny=alloc["all"]["items"] and _q(buckets["all"]["债券固收"]) or 0,
         missingFx=sorted(missing_fx),
@@ -1888,12 +1889,17 @@ def _wan_short(val, *, signed=False):
     return f"{sign}¥{av:,.0f}"
 
 
-def _short_item_label(item, fallback):
+def _short_item_label(item, fallback, item_labels=None):
+    code = (item.get("code") or "").strip()
+    if item_labels and code and item_labels.get(code):
+        return str(item_labels[code]).strip()
     note = (item.get("note") or "").strip()
     if note:
-        head = note.split("（快照")[0].split("；")[0].split("（按")[0].strip()
+        head = note.split("（")[0].split("(")[0].split("；")[0].split(";")[0].strip()
+        for noise in ("保守估值", "参考估值", "现值估算", "估值", "本人名下"):
+            head = head.replace(noise, "").strip()
         if head:
-            return head if len(head) <= 32 else head[:31] + "…"
+            return head if len(head) <= 16 else head[:15] + "…"
     return item.get("account") or fallback
 
 
@@ -2063,6 +2069,7 @@ def _kpi_drawers(payload, scopes):
         )
 
     # Drawer 1: Net worth waterfall
+    item_labels = payload.get("itemLabels") or {}
     d1_parts = []
     for sc, sn, _, slug in scopes:
         m = ov.get(sc) or {}
@@ -2072,10 +2079,13 @@ def _kpi_drawers(payload, scopes):
         if (m.get("propertyCny") or 0) > 0:
             rows.append(_drow("房产净值（房产参考估值 − 房贷余额）", _money(m.get("homeEquityCny"), signed=True)))
             for p in m.get("props") or ():
-                rows.append(_drow(f'· {_short_item_label(p, "房产")} 估值', _money(p.get("amount_cny")), sub=True))
+                plbl = _short_item_label(p, "房产", item_labels)
+                plbl = plbl if "估值" in plbl else f"{plbl}（估值）"
+                rows.append(_drow(f"· {plbl}", _money(p.get("amount_cny")), sub=True))
             for d in m.get("debts") or ():
                 if any(kw in (d.get("note") or "") for kw in ("房贷", "住房贷款", "一手房贷款")):
-                    rows.append(_drow(f'· 减：{_short_item_label(d, "房贷")}', _money(d.get("amount_cny")), sub=True))
+                    dlbl = _short_item_label(d, "房贷", item_labels)
+                    rows.append(_drow(f"· 减：{dlbl}", _money(d.get("amount_cny")), sub=True))
         if (m.get("otherDebtCny") or 0) > 0:
             rows.append(_drow("其他短期负债（信用卡账单等）", _money(-(m.get("otherDebtCny") or 0))))
         rows.append(_drow(f"{sn}净资产合计", _money(m.get("netWorthCny"), 2), total=True))
@@ -2985,61 +2995,67 @@ def _week_boundary(point, drawer):
 
 def _week_context(point, drawer):
     info = point.get("insight", {})
-    notes = []
-    if info.get("refreshed"):
-        notes.append(f'{info["refreshed"]} 只股票更新了旧报价')
-    if info.get("firstPrice"):
-        notes.append(f'{info["firstPrice"]} 只持仓首次有报价')
     if point.get("scopeChanged"):
         added = [r["kind"] for r in info.get("accounts", ()) if r["event"] == "新纳入"]
         if drawer == 1 and added:
             labels = [k for k in ("房产", "负债") if k in added]
             if "金融账户" in added:
-                labels.append(f'{added.count("金融账户")} 个金融账户')
-            notes.append("本周纳入" + "、".join(labels))
-        else:
-            notes.append("账户统计范围或核验状态变化")
-    if drawer != 1:
-        new = [r for r in info.get("funds", ()) if r["event"] == "新纳入" and r["kind"] != "货基"]
-        if new:
-            notes.append(f"新增 {len(new)} 项基金理财记录")
+                labels.append(f'{added.count("金融账户")} 个账户')
+            return f'注：本周纳入{"、".join(labels)}，非真实涨跌'
+        return "注：本周统计口径变化，非真实涨跌"
+    if info.get("refreshed") or info.get("firstPrice"):
+        cnt = (info.get("refreshed") or 0) + (info.get("firstPrice") or 0)
+        return f"注：本周 {cnt} 只持仓补齐或刷新报价，不能按单周盈亏解读"
     if _week_boundary(point, drawer):
-        if not notes:
-            notes.append("统计项目变化")
-        notes.insert(0, "统计基础变化，不能按单周盈亏解读")
-    if info.get("stale"):
-        notes.append(f'{info["stale"]} 只持仓沿用超过 {VALUATION_WINDOW_DAYS} 天的报价')
-    if info.get("missing"):
-        notes.append(f'{info["missing"]} 只证券估值或成本不完整')
-    if drawer == 1 and info.get("holdingsOnly"):
-        notes.append("部分账户只计持仓，卖出后的现金可能未计入")
+        return "注：本周统计项目变化，不能按单周盈亏解读"
     if drawer == 1 and point.get("anomaly"):
-        notes.append(point.get("anomalyNote") or "金融资产异动，原因待核")
-    return "。".join(notes) + ("。" if notes else "")
+        tail = "（部分账户只计持仓，卖出后的现金可能未计入）" if info.get("holdingsOnly") else ""
+        return f'注：金融资产异常变动（{_money(point.get("wowFinancialCny"), signed=True)}），请核查{tail}'
+    if drawer == 1 and info.get("holdingsOnly"):
+        return "注：部分账户只计持仓，卖出后的现金可能未计入"
+    if info.get("stale") or info.get("missing"):
+        cnt = (info.get("stale") or 0) + (info.get("missing") or 0)
+        return f"注：{cnt} 只持仓报价偏旧或缺失，变动仅供参考"
+    return ""
 
 
-def _week_drivers(point, drawer):
+def _week_drivers(point, drawer, *, collapsed=False):
     info = point.get("insight", {})
     key = "pnlDelta" if drawer == 3 else "delta"
     items = info.get("accounts", []) if drawer == 1 else info.get("securities", []) + info.get("funds", [])
-    title = ("账户对净资产的影响", "持仓市值变动", "累计损益变动来源")[drawer-1]
+    summary_label = ("按账户明细", "调仓与持仓明细", "标的贡献明细")[drawer - 1]
 
     def line(row):
-        extra = f'<small>{_escape(row["event"])}</small>' if row["event"] else ""
+        extra = f'<small>{_escape(row["event"])}</small>' if row.get("event") else ""
+        # Only pure market PnL uses red/green coloring; buys, sells, transfers and debt paydowns stay neutral.
+        use_pnl_color = drawer == 3 or (
+            drawer == 2 and not row.get("quantityChanged") and row.get("event") not in {"新纳入", "移出"}
+        )
+        cls = _pnl(row[key]) if use_pnl_color else ""
         return (f'<div class="wk-line"><span>{_escape(row["name"])}{extra}</span>'
-                f'<b class="{_pnl(row[key])}">{_money(row[key], 2, signed=True)}</b></div>')
+                f'<b class="{cls}">{_money(row[key], 2, signed=True)}</b></div>')
 
     rows = [line(r) for r in sorted(items, key=lambda r: -abs(r[key])) if r[key]]
-    if not rows:
-        return ""
-    body = f'<div class="wk-rule"><strong>{title}</strong></div>' + "".join(rows[:3])
-    if len(rows) > 3:
-        body += f'<details><summary>其余 {len(rows)-3} 项</summary>{"".join(rows[3:])}</details>'
+    extra_rows = []
+    if drawer == 3 and info.get("realizedDelta") is not None and info["realizedDelta"]:
+        rd = info["realizedDelta"]
+        extra_rows.append(
+            f'<div class="wk-line"><span>本周股票卖出已实现损益</span>'
+            f'<b class="{_pnl(rd)}">{_money(rd, 2, signed=True)}</b></div>'
+        )
     if drawer == 1 and info.get("holdingsOnly"):
-        # A sale can lower the securities-only NAV without an equivalent loss.
         changed = [r for r in info.get("securities", ()) if r.get("quantityChanged")]
         if changed:
-            body += '<div class="wk-rule">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed))
+            extra_rows.append('<div class="wk-rule">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed)))
+    all_rows = rows + extra_rows
+    if not all_rows:
+        return ""
+    if collapsed:
+        return (f'<div class="wk-rule"><details><summary>{summary_label}（{len(rows)} 项）</summary>'
+                f'{"".join(all_rows)}</details></div>')
+    body = f'<div class="wk-rule"><strong>{summary_label}</strong></div>' + "".join(all_rows[:3])
+    if len(all_rows) > 3:
+        body += f'<details><summary>其余 {len(all_rows)-3} 项</summary>{"".join(all_rows[3:])}</details>'
     return body
 
 
@@ -3094,7 +3110,7 @@ def _weekly_trend(pts, drawer):
         series = [("investTotalCny", "在持投资合计", "var(--accent-color)"), stocks]
     else:
         title, change = "投资累计损益周度曲线", "wowPnlCny"
-        series = [("investPnlCny", "全家庭累计损益", "var(--chart-b)"),
+        series = [("investPnlCny", "全家庭累计损益", "var(--accent-color)"),
                   ("stocksPnlCny", "直持股票累计损益", "var(--chart-c)")]
 
     def delta(point, key=change):
@@ -3109,6 +3125,11 @@ def _weekly_trend(pts, drawer):
         return f'{label} <b class="{"" if limited else _pnl(diff)}">{_money(diff, 2, signed=True)}{suffix}</b>'
 
     legend = "".join(f'<span><i style="color:{color}"></i>{name}</span>' for _, name, color in series)
+    prev_by_date = {pts[i]["date"]: pts[i - 1] for i in range(1, len(pts))}
+
+    def _dline(label, val_str, *, sub="", cls=""):
+        sub_html = f"<small>{_escape(sub)}</small>" if sub else ""
+        return f'<div class="wk-line"><span>{_escape(label)}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
 
     def reading(point):
         amount = _money(point[series[0][0]], 2, signed=pnl)
@@ -3116,28 +3137,56 @@ def _weekly_trend(pts, drawer):
                 f'<div class="wk-legend"><span class="wk-solo">{series[0][1]}</span>'
                 f'<div class="wk-multi">{legend}</div></div>')
         facts = point.get("insight", {})
-        lines = []
-        for key, name, _ in series[1:]:
-            lines.append((name, _money(point[key], 2, signed=pnl)))
-        if drawer == 2:
-            lines.append(("基金理财等", _money(point["fundBondActiveCny"], 2)))
-            if point["financialCny"] > 0:
-                lines.append(("占金融资产", f'{point["investTotalCny"] / point["financialCny"]:.1%}'))
-        if drawer == 3:
-            other = Decimal(str(point["investPnlCny"])) - Decimal(str(point["stocksPnlCny"]))
-            lines.append(("基金理财等累计损益", _money(other, 2, signed=True)))
-            if facts.get("refreshed") or facts.get("firstPrice"):
-                lines.append(("更新及补齐报价的股票 · 损益差额", _money(facts["repricedPnlDelta"], 2, signed=True)))
-            if facts.get("realizedDelta") is not None:
-                lines.append(("本周股票卖出已实现损益", _money(facts["realizedDelta"], 2, signed=True)))
-        elif point.get("wowPnlCny") is not None:
-            lines.append(("同期投资损益变化", _money(point["wowPnlCny"], 2, signed=True)))
         note = _week_context(point, drawer)
         explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""
-        if not note and drawer != 3:
-            explanation = "<p>资产变化还会受资金进出影响。</p>"
-        info = explanation + "".join(f'<div class="wk-line"><span>{k}</span><b>{v}</b></div>' for k, v in lines)
-        return head, info + _week_drivers(point, drawer)
+        prev = prev_by_date.get(point["date"])
+        boundary = _week_boundary(point, drawer)
+        rows = []
+        if prev is not None and not boundary and point.get(change) is not None:
+            wow_pnl = Decimal(str(point.get("wowPnlCny") or 0))
+            stocks_pnl_chg = Decimal(str(point["stocksPnlCny"])) - Decimal(str(prev["stocksPnlCny"]))
+            funds_pnl_chg = wow_pnl - stocks_pnl_chg
+            if drawer == 1:
+                wow_nw = Decimal(str(point["wowNetWorthCny"]))
+                prop_chg = Decimal(str(point["propertyCny"])) - Decimal(str(prev["propertyCny"]))
+                debt_impact = -(Decimal(str(point["debtCny"])) - Decimal(str(prev["debtCny"])))
+                cash_other = wow_nw - wow_pnl - prop_chg - debt_impact
+                rows.append(_dline("投资盈亏", _money(wow_pnl, 2, signed=True), cls=_pnl(wow_pnl)))
+                if prop_chg:
+                    rows.append(_dline("房产估值变动", _money(prop_chg, 2, signed=True)))
+                if debt_impact:
+                    d_label = "还贷降债" if debt_impact > 0 else "新增负债"
+                    rows.append(_dline(d_label, _money(debt_impact, 2, signed=True)))
+                if cash_other:
+                    rows.append(_dline("资金收支与校准", _money(cash_other, 2, signed=True)))
+            elif drawer == 2:
+                wow_inv = Decimal(str(point["wowInvestCny"]))
+                net_flow = wow_inv - wow_pnl
+                pnl_sub_parts = []
+                if stocks_pnl_chg:
+                    pnl_sub_parts.append(f"股票 {_wan_short(stocks_pnl_chg, signed=True)}")
+                if funds_pnl_chg:
+                    pnl_sub_parts.append(f"基金理财 {_wan_short(funds_pnl_chg, signed=True)}")
+                rows.append(_dline(
+                    "市场盈亏", _money(wow_pnl, 2, signed=True),
+                    sub=" · ".join(pnl_sub_parts), cls=_pnl(wow_pnl),
+                ))
+                rows.append(_dline(
+                    "资金净进出", _money(net_flow, 2, signed=True),
+                    sub="调仓买卖与转入转出净额",
+                ))
+            else:
+                top_names = [
+                    r["name"].split(" (")[0].split("（")[0]
+                    for r in sorted(facts.get("securities", ()), key=lambda x: -abs(x.get("pnlDelta") or 0))
+                    if r.get("pnlDelta")
+                ][:3]
+                stock_sub = f'主要：{"、".join(top_names)}' if top_names else ""
+                rows.append(_dline("股票盈亏", _money(stocks_pnl_chg, 2, signed=True), sub=stock_sub, cls=_pnl(stocks_pnl_chg)))
+                rows.append(_dline("基金理财盈亏", _money(funds_pnl_chg, 2, signed=True), cls=_pnl(funds_pnl_chg)))
+        elif prev is None:
+            rows.append(_dline("基期起点", "首周记录，次周起显示周度变动拆解"))
+        return head, explanation + "".join(rows) + _week_drivers(point, drawer, collapsed=True)
 
     cuts = [_week_boundary(p, drawer) for p in pts]
     chart = weekly_chart.chart(pts, series, title, drawer, cuts, reading)
