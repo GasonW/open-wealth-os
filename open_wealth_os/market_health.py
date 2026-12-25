@@ -1,6 +1,7 @@
 """Benchmark health. Only refresh writes. Local observations never replace quotes."""
 from collections import defaultdict
 from datetime import datetime, timedelta
+from decimal import Decimal
 import hashlib
 from http.client import HTTPException
 import json
@@ -105,6 +106,61 @@ def _compare(primary, backup, start, end):
     return report, ""
 
 
+def _secondary_fallback(key, first, end, anchors, sessions, extra, cooldown, now):
+    """Automatically switch to the verified backup source when Yahoo fails or drops trading days."""
+    if not extra:
+        return None, ""
+    raw_recent, dist_recent = extra
+    if not (sessions <= {str(d) for d in raw_recent}):
+        return None, ""
+    symbol, ccy, _ = BENCHMARKS[key]
+    if ccy == "CNY":
+        full_data = extra
+        if first < min(raw_recent):
+            fetched, err = _attempt("tencent", cooldown, now,
+                                    lambda: sources.secondary(key, first, end, recent=False))
+            if not fetched or err:
+                return None, ""
+            full_data = fetched
+        try:
+            adj = sources.adjusted_series(full_data[0], full_data[1])
+        except ERRORS:
+            return None, ""
+        if not (sessions <= {str(d) for d in adj}):
+            return None, ""
+        label = "腾讯财经+东方财富前复权"
+        rows = {
+            str(d): dict(date=str(d), benchmark_id=key, symbol=symbol, currency=ccy,
+                         adj_close=str(price), source=label)
+            for d, price in adj.items()
+        }
+        return rows, label
+
+    # Non-CNY benchmarks require >= 2 overlapping cached anchor days aligned within 1 bp.
+    try:
+        cand = sources.adjusted_series(raw_recent, dist_recent)
+    except ERRORS:
+        return None, ""
+    cached_by_date = {iso_date(d): Decimal(r["adj_close"]) for d, r in anchors.items()}
+    common = sorted(cached_by_date.keys() & cand.keys())
+    if len(common) < 2:
+        return None, ""
+    scale = cached_by_date[common[-1]] / cand[common[-1]]
+    peak = max(abs(cand[d] * scale / cached_by_date[d] - 1) * 10000 for d in common)
+    if peak > 1:
+        return None, ""
+    label = "腾讯财经备源自动补齐"
+    merged = dict(anchors)
+    for d, price in cand.items():
+        day_str = str(d)
+        if day_str not in merged:
+            merged[day_str] = dict(date=day_str, benchmark_id=key, symbol=symbol, currency=ccy,
+                                   adj_close=str(price * scale), source=label)
+    if not (sessions <= merged.keys()):
+        return None, ""
+    return merged, label
+
+
 def _check(key, first, anchors, calendar, state, now):
     symbol, ccy, _ = BENCHMARKS[key]
     venue = VENUES[ccy]
@@ -126,7 +182,7 @@ def _check(key, first, anchors, calendar, state, now):
     stamp = now.isoformat(timespec="seconds")
     info = dict(expected=str(end), first=str(first), checked_at=stamp,
                 last_success=prior.get("last_success"), last_verified=prior.get("last_verified"),
-                conflict=prior.get("conflict", ""), verified=None, start=str(start))
+                conflict=prior.get("conflict", ""), verified=None, start=str(start), fallback="")
     cooldown = state["cooldown"]
     main, failure = _primary(key, first, end, start, anchors, sessions, cooldown, now)
     extra, error = _attempt("tencent", cooldown, now, lambda: sources.secondary(key, start, end, recent=True))
@@ -148,6 +204,12 @@ def _check(key, first, anchors, calendar, state, now):
         rows = {str(d): dict(date=str(d), benchmark_id=key, symbol=symbol, currency=ccy,
                              adj_close=str(price), source="Yahoo Finance adjclose") for d, price in main[0].items()}
         info["last_success"] = stamp
+    elif not main and extra and not info["conflict"]:
+        fallback_rows, fallback_label = _secondary_fallback(key, first, end, anchors, sessions, extra, cooldown, now)
+        if fallback_rows:
+            rows = fallback_rows
+            info["fallback"] = fallback_label
+            info["last_success"] = stamp
     info["signature"] = _signature(rows or anchors)
     state["checks"][key] = info
     return rows, "更新" if rows else "保留"
@@ -204,12 +266,16 @@ def benchmark_health(store, through=None, *, now=None):
             reason.append("Yahoo " + problem)
         if conflict:
             reason.append(conflict)
+        fallback = check.get("fallback")
+        if fallback:
+            reason.append("已自动切换 " + fallback)
         if check.get("secondary_error"):
             reason.append("备源 " + check["secondary_error"])
         verified = current and check.get("verified") == expected and expected == latest
         if status == "新鲜" and reason:
             status = "待更新"
         label = ("差异待核" if conflict else "双源已核对" if verified else
+                 "备源自动接管" if (current and fallback) else
                  "核对未完成" if reason else "未核对")
         summary = f'{key} 报价{"截至 " + latest if latest else "缺失"} · {label}'
         if reason:

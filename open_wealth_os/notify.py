@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from email.message import EmailMessage
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -119,11 +120,22 @@ def format_alert_lines(store, pulse_result: dict, statement_summary: dict | None
 
 def _unpack_statements(folder, warnings, store=None):
     passwords = None
+    ignored_hashes = (
+        {
+            row["sha256"]
+            for row in store.read("sources_manifest")
+            if row.get("sha256") and row.get("status") == "ignored"
+        }
+        if store is not None
+        else set()
+    )
     for archive in folder.rglob("*"):
         if archive.suffix.lower() != ".zip" or archive.with_suffix(".pdf").exists():
             continue
         try:
             if not local_statement(archive):
+                continue
+            if ignored_hashes and hashlib.sha256(archive.read_bytes()).hexdigest() in ignored_hashes:
                 continue
             with zipfile.ZipFile(archive) as bundle:
                 members = [name for name in bundle.namelist() if name.lower().endswith(".pdf")

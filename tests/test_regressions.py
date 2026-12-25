@@ -191,6 +191,47 @@ class Regressions(unittest.TestCase):
         self.assertEqual((self.root / "raw" / "statements" / "daily_statement_20261222.pdf").read_bytes(), b"%PDF-1.4 decrypted")
         self.assertIn("--passphrase", run_mock.call_args.args[0])
 
+    def test_ignored_zip_skipped_by_fetch_mail_and_unpack(self):
+        import zipfile
+        zpath = self.root / "raw" / "statements" / "bank_export.zip"
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.writestr("bank_export.pdf", b"encrypted-garbage")
+        raw_zip = zpath.read_bytes()
+        sha = hashlib.sha256(raw_zip).hexdigest()
+        self.store.write("sources_manifest", [
+            complete("sources_manifest", sha256=sha, source_alias="bank-ignored", type="zip", status="ignored")
+        ])
+
+        # 1. _unpack_statements skips ignored zip silently with zero warnings
+        warnings = []
+        with patch.object(zipfile.ZipFile, "read", side_effect=RuntimeError("bad password")):
+            notify._unpack_statements(self.root / "raw" / "statements", warnings, store=self.store)
+        self.assertEqual(warnings, [])
+
+        # 2. Even after deleting the local file, fetch_mail skips re-downloading ignored sha256
+        zpath.unlink()
+        cfg = json.loads((self.root / "config" / "household.json").read_text(encoding="utf-8"))
+        cfg["mailboxes"] = {
+            "demo_mail": {"host": "imap.example.com", "account": "acct-demo", "folder": "INBOX", "senders": ["bank"]}
+        }
+        (self.root / "config" / "household.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        self.store.reload_config()
+
+        msg = email.message.EmailMessage()
+        msg["Subject"] = "Bank export"
+        msg.set_content("body")
+        msg.add_attachment(raw_zip, maintype="application", subtype="zip", filename="bank_export.zip")
+        fake_client = MagicMock()
+        fake_client.__enter__.return_value = fake_client
+        fake_client.select.return_value = ("OK", [b"1"])
+        fake_client.search.return_value = ("OK", [b"11"])
+        fake_client.fetch.return_value = ("OK", [(b"11 (BODY[] {100})", msg.as_bytes())])
+        with patch.dict("os.environ", {"WEALTH_OS_IMAP_PASSWORD": "pw"}, clear=True), \
+             patch("imaplib.IMAP4_SSL", return_value=fake_client):
+            res = mail.fetch_mail(self.store, since="2026-12-01")
+        self.assertEqual(res, {"demo_mail": {"附件": 0}})
+        self.assertFalse((self.root / "raw" / "statements" / sha / "bank_export.zip").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

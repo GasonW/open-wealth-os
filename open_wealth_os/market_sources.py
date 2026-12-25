@@ -112,16 +112,12 @@ def secondary(key, start, end, *, recent=False):
     return prices, dividends
 
 
-def compare(primary_data, secondary_data):
-    adjusted, pay = primary_data
-    raw, dist = secondary_data
-    common = sorted(adjusted.keys() & raw.keys())
-    if len(common) < 2:
-        raise SourceError("共同报价日不足两天")
+def adjusted_series(raw, dist):
+    """Build a backward-adjusted close series normalized to the latest raw close."""
+    if not raw:
+        raise SourceError("区间内无有效报价")
     if dist.keys() - raw.keys():
         raise SourceError("备源缺除息日收盘价")
-    # Undo the impact of later cash payouts on earlier daily prices. Compare
-    # returns at a common endpoint, so post-window adjustments cancel out.
     days = sorted(raw)
     candidate, factor = {}, Decimal(1)
     for i in reversed(range(len(days))):
@@ -132,6 +128,18 @@ def compare(primary_data, secondary_data):
             if dist[day] >= previous:
                 raise SourceError("派息金额超过或等于前收盘价")
             factor *= 1 - dist[day] / previous
+    return candidate
+
+
+def compare(primary_data, secondary_data):
+    adjusted, pay = primary_data
+    raw, dist = secondary_data
+    common = sorted(adjusted.keys() & raw.keys())
+    if len(common) < 2:
+        raise SourceError("共同报价日不足两天")
+    # Undo the impact of later cash payouts on earlier daily prices. Compare
+    # returns at a common endpoint, so post-window adjustments cancel out.
+    candidate = adjusted_series(raw, dist)
     scale = adjusted[common[-1]] / candidate[common[-1]]
     diffs = [(abs(candidate[d] * scale / adjusted[d] - 1) * 10000, d) for d in common]
     peak, day = max(diffs)

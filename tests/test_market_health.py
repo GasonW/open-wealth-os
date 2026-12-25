@@ -219,3 +219,35 @@ class Health(unittest.TestCase):
             self.assertEqual(result["items"][0]["per_share"], "1")
             self.assertEqual(len(result["已核销差异"]), 1)
             self.assertFalse(check()["urgent_alerts"])
+
+    def test_csi300_auto_fallback_to_domestic_source_when_yahoo_drops_days(self):
+        self.store.settings["benchmarks"] = ["CSI300"]
+        cn_end = date(2026, 12, 25)
+        cn_now = datetime(2026, 12, 25, 8, tzinfo=timezone.utc)
+        cn_series = {cn_end - timedelta(days=n): Decimal("4.000") for n in range(45)
+                     if session("A股", cn_end - timedelta(days=n), {})}
+        broken = dict(cn_series)
+        del broken[date(2026, 12, 21)]
+        with patch.object(market_sources, "primary", return_value=(broken, {})), \
+                patch.object(market_sources, "secondary", return_value=(cn_series, {})):
+            result = health.refresh_benchmarks(self.store, now=cn_now)
+        info = result["宽基行情"]["CSI300"]
+        self.assertEqual(result["基准更新"], ["CSI300"])
+        self.assertTrue(info["usable"])
+        self.assertEqual(info["latest_date"], "2026-12-25")
+        self.assertEqual(info["verification"], "备源自动接管")
+        self.assertIn("腾讯财经+东方财富前复权", info["detail"])
+
+    def test_us_benchmark_auto_bridges_with_verified_anchors_when_yahoo_fails(self):
+        self.store.settings["benchmarks"] = ["SPY"]
+        prior_days = sorted(sample()[0].keys())[-4:-1]
+        self.store.write("benchmark_quotes", [quote(d, "100") for d in prior_days])
+        denied = HTTPError("https://query1.finance.yahoo.com/", 403, "", {}, None)
+        with patch.object(market_sources, "primary", side_effect=denied), \
+                patch.object(market_sources, "secondary", return_value=sample()):
+            result = health.refresh_benchmarks(self.store, now=NOW)
+        info = result["宽基行情"]["SPY"]
+        self.assertEqual(result["基准更新"], ["SPY"])
+        self.assertTrue(info["usable"])
+        self.assertEqual(info["latest_date"], str(END))
+        self.assertEqual(info["verification"], "备源自动接管")

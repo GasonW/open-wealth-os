@@ -110,6 +110,11 @@ def fetch_mail(store, since="", provider="all"):
                     results[name] = "检索失败"
                     continue
                 base_dir = store.root / "raw/statements"
+                known_hashes = {
+                    row["sha256"]
+                    for row in store.read("sources_manifest")
+                    if row.get("sha256") and row.get("status") in {"ingested", "legacy_audited", "ignored"}
+                }
                 for uid in uids:
                     status, content = client.fetch(uid, "(BODY.PEEK[])")
                     if status != "OK" or not content or not isinstance(content[0], tuple):
@@ -123,6 +128,8 @@ def fetch_mail(store, since="", provider="all"):
                         if not data:
                             continue
                         sha = hashlib.sha256(data).hexdigest()
+                        if sha in known_hashes:
+                            continue
                         flat = base_dir / filename
                         if flat.is_file() and hashlib.sha256(flat.read_bytes()).hexdigest() == sha:
                             continue
@@ -130,6 +137,7 @@ def fetch_mail(store, since="", provider="all"):
                         if target.is_file():
                             continue
                         atomic_write(target, data)
+                        known_hashes.add(sha)
                         count += 1
             results[name] = {"附件": count}
         except (OSError, imaplib.IMAP4.error) as exc:
