@@ -248,6 +248,7 @@ class Store:
         self.accounts = normalize_accounts(self, self.config("accounts"))
         self.categories = self.config("categories")
         self.assets = self.config("assets")
+        self.market_calendar = self.config("market_calendar")
         self.aliases = self.load_aliases()
 
     def config(self, name):

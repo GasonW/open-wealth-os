@@ -11,7 +11,7 @@ from .wealth import products
 from .opening import epoch, opening_nav
 from .storage import decimal
 from .trades import ZERO, merged_positions, portfolio
-from .valuation import VALUATION_WINDOW_DAYS, account_valuations, verified_snapshots
+from .valuation import VALUATION_WINDOW_DAYS, account_valuations, stale_quote, verified_snapshots
 
 ANOMALY_FIN_DIFF_CNY = Decimal("50000")
 ANOMALY_FIN_PCT = Decimal("4.0")
@@ -160,11 +160,7 @@ def _account_parts(rows):
     return parts, {k: sorted(v) for k, v in bases.items()}
 
 
-def _old_quote(day, quote):
-    return quote and (day - date.fromisoformat(quote[0])).days > VALUATION_WINDOW_DAYS
-
-
-def _explain(store, previous, current):
+def _explain(store, previous, current, *, show_prices=False):
     """Compare the actual inputs of consecutive observations, without repricing either week.
 
     Deltas measure changes to the *reported* totals. An item previously omitted
@@ -201,14 +197,14 @@ def _explain(store, previous, current):
     repriced_pnl = realized = ZERO
     realized_known = True
     for key in sorted(prior_equity.keys() | equity.keys()):
-        venue, code, _ = key
+        venue, code, currency = key
         pos, quote, value, pnl = equity.get(key, (None, None, ZERO, ZERO))
         prior, old_quote, last_value, last_pnl = prior_equity.get(key, (None, None, ZERO, ZERO))
         shares, held = pos.shares if pos else ZERO, prior.shares if prior else ZERO
         if any(p and (p.missing_fx or p.missing_cost) for p in (pos, prior)):
             realized_known = False
         realized += (pos.realized_cny if pos else ZERO) - (prior.realized_cny if prior else ZERO)
-        if shares and _old_quote(day, quote):
+        if shares and stale_quote(store, venue, day, quote):
             stale += 1
         if value is None or pnl is None:
             missing += 1
@@ -219,14 +215,19 @@ def _explain(store, previous, current):
             events.append(f"首次报价 {quote[0]}")
             first_price += 1
             repriced_pnl += pnl_delta
-        elif held and shares and old_quote and quote and quote[0] != old_quote[0] and _old_quote(prior_day, old_quote):
+        elif (held and shares and old_quote and quote and quote[0] != old_quote[0]
+              and stale_quote(store, venue, prior_day, old_quote)):
             events.append(f"报价 {old_quote[0]} → {quote[0]}")
             refreshed += 1
             repriced_pnl += pnl_delta
-        elif shares and _old_quote(day, quote):
+        elif shares and stale_quote(store, venue, day, quote):
             events.append(f"沿用 {quote[0]} 报价")
         if shares != held:
             events.append(f"持仓 {held.normalize():,f} → {shares.normalize():,f}")
+        if show_prices and (held or shares):
+            prices = [f"{q[1].normalize():,f}" for qty, q in ((held, old_quote), (shares, quote)) if qty and q]
+            if prices:
+                events.append(f"{currency} 报价 " + " → ".join(prices))
         if delta or pnl_delta or shares != held:
             securities.append(dict(name=asset_display(store, code, venue), delta=_q2(delta),
                                    pnlDelta=_q2(pnl_delta), quantityChanged=shares != held, event=" · ".join(events)))
@@ -248,6 +249,78 @@ def _explain(store, previous, current):
                 repricedPnlDelta=_q2(repriced_pnl), coverageChanged=coverage_changed,
                 realizedDelta=_q2(realized) if previous and realized_known else None,
                 holdingsOnly=any(r["basis"] == "账本持仓" for r in rows))
+
+
+def weekly_stock_series(store, through, *, trades=None, actions=None, flows=None, market=None):
+    """Replay the equity ledger independently of later household snapshots."""
+    from .market import MarketData
+
+    end = str(through)
+    opening = store.read("opening_balances")
+    initial, starts = epoch(store, end, opening)
+    rows = store.read("trades") if trades is None else trades
+    trades = [r for r in rows if r["account_id"] != "UNASSIGNED" and included(store, r["account_id"])
+              and starts.get(r["account_id"], "") < r["trade_date"] <= end]
+    events = defaultdict(list)
+    dates = []
+    estimates = []
+    for r in initial:
+        if r["kind"] == "holding" and included(store, r["account_id"]):
+            dates.append(r["date"])
+            events[r["date"]].append(f'{r["code"]} 纳入期初持仓')
+    for r in trades:
+        day = r["trade_date"]
+        dates.append(day)
+        if r["side"].startswith("TRANSFER"):
+            label = "转入" if r["side"] == "TRANSFER_IN" else "转出"
+            note = f'{r["code"]} {label} {r["quantity"]} 股'
+            if r["side"] == "TRANSFER_IN" and r["verification_status"].startswith("provisional"):
+                note += f'，成本暂按 {r["price"]} {r["currency"]}/股'
+                estimates.append(f"{day} {note}")
+            events[day].append(note)
+    if not dates:
+        return dict(points=[], estimates=[], pointCount=0, missingWeeks=0)
+    actions = store.read("corporate_actions") if actions is None else actions
+    flows = store.read("cashflows") if flows is None else flows
+    if market is None:
+        market = MarketData(store.read("fx_rates"), store.read("price_quotes"))
+    first, last = date.fromisoformat(min(dates)), date.fromisoformat(end)
+    points = []
+    previous = previous_pnl = None
+    previous_date = ""
+    for week, day in _week_endpoints(first, last, max_weeks=(last-first).days // 7 + 2):
+        stamp = day.isoformat()
+        positions, _ = portfolio(trades, actions, flows, market, stamp, opening_balances=opening)
+        equity = {}
+        value, pnl = _stocks_metrics_at({k: p for k, p in positions.items() if included(store, k[0])},
+                                       market, stamp, equity)
+        changes = [note for d, notes in events.items() if previous_date < d <= stamp for note in notes]
+        warnings = []
+        price_dates = set()
+        for (venue, code, ccy), (pos, quote, _, gain) in equity.items():
+            if gain is None:
+                warnings.append(f"{code} 缺报价、成本或汇率")
+            elif pos.shares:
+                price_dates.add(quote[0])
+                fx = market.fx_observation(ccy, stamp)
+                if stale_quote(store, venue, day, quote):
+                    warnings.append(f"{code} 报价停在 {quote[0]}")
+                elif any(a["market"] == venue and a["code"] == code and quote[0] < a["date"] <= stamp
+                         for a in actions):
+                    warnings.append(f"{code} 缺拆股后报价")
+                if not fx or (day - date.fromisoformat(fx[0])).days > VALUATION_WINDOW_DAYS:
+                    warnings.append(f"{ccy} 汇率缺失或过期")
+        current = (day, [], equity, {})
+        comparable = previous is not None and not changes and not warnings
+        insight = _explain(store, previous, current, show_prices=True) if comparable else {}
+        points.append(dict(week=week, date=stamp, stocksPnlCny=None if warnings else _q2(pnl),
+                           stocksCny=None if warnings else _q2(value),
+                           wowPnlCny=_q2(pnl - previous_pnl) if comparable else None,
+                           changes=changes, warnings=warnings, priceDates=sorted(price_dates), insight=insight))
+        previous = None if warnings else current
+        previous_pnl, previous_date = pnl, stamp
+    return dict(points=points, estimates=estimates, pointCount=len(points),
+                missingWeeks=sum(bool(p["warnings"]) for p in points))
 
 
 def weekly_household_series(

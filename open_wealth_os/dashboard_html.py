@@ -2045,6 +2045,8 @@ def _kpi_drawers(payload, scopes):
 
     def _wrap_drawer(idx, title, body):
         trend = _weekly_trend(points, idx) if idx <= 3 and len(points) >= 2 else ""
+        if idx == 3:
+            trend = _stock_history((payload.get("weeklyCurve") or {}).get("stockHistory")) + trend
         return (
             f'<section class="kpi-drawer kpi-drawer-{idx}" aria-label="{_escape(title)}">'
             f'<div class="kpi-drawer-head"><h3 class="kpi-drawer-title">{_escape(title)}</h3>'
@@ -3027,6 +3029,45 @@ def _week_drivers(point, drawer):
         if changed:
             body += '<div class="wk-rule">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed))
     return body
+
+
+def _stock_history(history):
+    pts = (history or {}).get("points", [])
+    if len(pts) < 2:
+        return ""
+
+    def reading(point):
+        diff = point["wowPnlCny"]
+        amount = _money(point["stocksPnlCny"], 2, signed=True)
+        if diff is not None:
+            delta = f'较上周 <b class="{_pnl(diff)}">{_money(diff, 2, signed=True)}</b>'
+        elif point["warnings"]:
+            delta = "本周数据不足"
+        else:
+            delta = "本段起点"
+        head = f'<div class="wk-price"><strong>{amount}</strong><span>{delta}</span></div>'
+        notes = point["changes"] + point["warnings"]
+        if point["changes"]:
+            notes.append("持仓范围变化，暂停比较本周涨跌")
+        info = f'<p class="wk-warning">{_escape("。".join(notes))}</p>' if notes else ""
+        if point["priceDates"]:
+            info += f'<p>持仓报价日 · {_escape("、".join(point["priceDates"]))}</p>'
+        if point["stocksCny"] is not None:
+            info += f'<div class="wk-line"><span>在持市值</span><b>{_money(point["stocksCny"], 2)}</b></div>'
+        return head, info + _week_drivers(point, 3)
+
+    series = [("stocksPnlCny", "股票与 ETF 累计损益", "var(--chart-b)")]
+    cuts = [bool(p["changes"] or p["warnings"] or (i and pts[i-1]["warnings"])) for i, p in enumerate(pts)]
+    chart = weekly_chart.chart(pts, series, "累计损益 · 人民币", 3, cuts, reading, history=True)
+    notes = list(history["estimates"])
+    if history["missingWeeks"]:
+        notes.append(f'{history["missingWeeks"]} 周数据不足，曲线留空')
+    warnings = "".join(f'<p class="wk-warning">{_escape(note)}</p>' for note in notes)
+    return ('<details class="weekly-trends wk-history only-all">'
+            f'<summary>股票与 ETF 历史损益 · 自 {pts[0]["date"][:7]} 起</summary>'
+            '<p>按每周持仓、截至当周的最近报价和历史汇率重算。含已实现损益、浮动损益和税后分红，'
+            '不含现金、场外基金和房产。</p>'
+            f'{warnings}{chart}</details>')
 
 
 def _weekly_trend(pts, drawer):

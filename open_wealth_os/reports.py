@@ -31,7 +31,7 @@ from .vault_bridge import (
     EXPENSE_FILE, OBSOLETE_MARKDOWN, OBSOLETE_PERIOD_REPORTS, PERIOD_REPORTS,
     mirror_generated_views, write_generated, write_sync_notice,
 )
-from .weekly_curve import weekly_household_series
+from .weekly_curve import weekly_household_series, weekly_stock_series
 
 def number(value, places=2):
     if value is None:
@@ -343,6 +343,9 @@ def dashboard_data(store, data, market, through, positions, gaps, cards, trades,
         )
         if period is None else None
     )
+    if weekly_curve is not None:
+        weekly_curve["stockHistory"] = weekly_stock_series(
+            store, through, trades=trades, flows=flows, market=market)
     signals = collect_signals(
         store, through, positions, market, household, gaps, {} if period else cards,
         trades, manifest, policies,

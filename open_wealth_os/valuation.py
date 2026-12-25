@@ -14,6 +14,14 @@ from .wealth import products
 VALUATION_WINDOW_DAYS = 7
 
 
+def stale_quote(store, venue, day, quote):
+    if not quote or (day - date.fromisoformat(quote[0])).days <= VALUATION_WINDOW_DAYS:
+        return False
+    # Only the exact last session may be carried across a documented closure.
+    closures = getattr(store, "market_calendar", {}).get(venue, {})
+    return closures.get(quote[0], "") < day.isoformat()
+
+
 @dataclass
 class AccountValuation:
     account_id: str
@@ -187,7 +195,7 @@ def account_valuations(store, trades, actions, flows, snapshots, market, through
         fx = market.fx(currency, through)
         if fx is None:
             value.missing_fx.add(currency)
-        if (not quote or (end - date.fromisoformat(quote[0])).days > VALUATION_WINDOW_DAYS
+        if (not quote or stale_quote(store, venue, end, quote)
                 or quote[0] < splits.get((venue, code), "")):
             value.missing_prices.add(f"{venue} {code}")
         elif fx is not None:

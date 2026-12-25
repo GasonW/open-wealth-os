@@ -12,11 +12,11 @@ import types
 import unittest
 from unittest.mock import MagicMock, patch
 
-from open_wealth_os import cloud, notify, statements
+from open_wealth_os import cloud, history, notify, statements
 from open_wealth_os.accounts import defaults
 from open_wealth_os.cashflow_review import cashflow_review
 from open_wealth_os.counterfactual import counterfactual_report, _detect_behaviors
-from open_wealth_os.dashboard_html import _weekly_trend
+from open_wealth_os.dashboard_html import _stock_history, _weekly_trend
 from open_wealth_os.briefs import status
 from open_wealth_os.events import Entitlements
 from open_wealth_os.market import MarketData
@@ -29,7 +29,7 @@ from open_wealth_os.sync import normalize_md_row
 from open_wealth_os.trades import GATE_VIOLATION, portfolio, reconcile
 from open_wealth_os.valuation import account_valuations
 from open_wealth_os.wealth import products
-from open_wealth_os.weekly_curve import weekly_household_series
+from open_wealth_os.weekly_curve import weekly_household_series, weekly_stock_series
 from scripts.check_pii import matches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,6 +113,82 @@ class Engine(unittest.TestCase):
         self.assertFalse(self.cli("build")["同步告警"])
         self.assertNotIn("owner-switch", (self.root / "reports/dashboard.html").read_text())
         self.assertFalse(self.cli("cloud-sync")["已推送远端"])
+
+    def test_raw_closes_append_once_and_keep_existing_marks(self):
+        self.broker()
+        self.s.write("trades", [trade()])
+        prior = quote(as_of_date="2024-01-11", price="10")
+        self.s.write("price_quotes", [prior])
+        bars = [[day, "10", "11", "12", "9"] for day in (T0, "2024-01-11", "2024-01-12", "2024-01-15")]
+        raw = json.dumps(dict(code=0, data=dict(sz123456=dict(day=bars, qfqday=[])))).encode()
+        with patch.object(history, "download", return_value=raw) as get, patch.object(history.time, "sleep"):
+            end = date(2024, 1, 14)
+            preview = history.backfill(self.s, through=end)
+            self.assertEqual((preview["待新增"], preview["其中价格不同"]), (1, 1))
+            self.assertEqual(self.s.read("price_quotes"), [prior])
+            self.assertEqual(history.backfill(self.s, through=end, apply=True)["实际写入"], 1)
+            self.assertEqual(history.backfill(self.s, through=end, apply=True)["实际写入"], 0)
+            self.assertEqual(get.call_count, 1)
+        rows = self.s.read("price_quotes")
+        self.assertEqual(rows[0], prior)
+        self.assertEqual((rows[1]["as_of_date"], rows[1]["price"]), ("2024-01-12", "11"))
+
+    def test_adjusted_or_invalid_data_blocks_entire_backfill(self):
+        self.broker()
+        self.s.write("trades", [trade(), trade(id="order2", code="234567", broker_order_id="ref2")])
+        bar = ["2024-01-12", "10", "11", "12", "9"]
+        data = dict(sz123456=dict(day=[bar]), sz234567=dict(qfqday=[bar]))
+        with patch.object(history, "download", return_value=json.dumps(dict(code=0, data=data)).encode()), \
+             patch.object(history.time, "sleep"):
+            result = history.backfill(self.s, through=date(2024, 1, 14), apply=True)
+        self.assertEqual((result["status"], result["实际写入"], result["待新增"]), ("blocked", 0, 1))
+        self.assertEqual(self.s.read("price_quotes"), [])
+
+    def test_stock_history_no_lookahead_break_on_estimated_transfer_and_missing_price(self):
+        self.broker()
+        self.s.write("trades", [trade(), trade(id="in", side="TRANSFER_IN", trade_date="2024-01-18",
+                                              verification_status="provisional_workbook")])
+        self.s.write("price_quotes", [quote(as_of_date="2024-01-12", price="11"),
+                                      quote(as_of_date="2024-01-19", price="13"),
+                                      quote(as_of_date="2024-02-02", price="15"),
+                                      quote(as_of_date="2024-02-09", price="16")])
+        result = self.cli("networth-weekly", "--stocks-only", "--through", "2024-02-11")
+        pts = result["points"]
+        self.assertEqual([p["stocksPnlCny"] for p in pts], [2, 12, None, 20, 24])
+        self.assertEqual([p["wowPnlCny"] for p in pts], [None, None, None, None, 4])
+        self.assertEqual(result["missingWeeks"], 1)
+        html = _stock_history(result)
+        self.assertIn("成本暂按 10 CNY/股", html)
+        self.assertIn("CNY 报价 15 → 16", html)
+        self.assertIn('for="wk-stocks-r0-4"', html)
+        self.assertNotIn("wk-compare", html)
+        self.assertNotIn("None", html)
+
+    def test_split_and_net_dividend_count_once_and_price_basis_is_explicit(self):
+        self.broker()
+        self.s.write("trades", [trade()])
+        self.s.write("corporate_actions", [complete("corporate_actions", date="2024-01-16", market="A股",
+                                                   code="123456", type="SPLIT", ratio="2")])
+        self.s.write("cashflows", [flow(date="2024-01-19", type="DIVIDEND", code="123456", amount="2"),
+                                    flow(id="tax", date="2024-01-19", type="DIVIDEND_TAX", code="123456", amount="-1")])
+        self.s.write("price_quotes", [quote(as_of_date="2024-01-12", price="12", source=history.STOCK_SOURCE),
+                                      quote(as_of_date="2024-01-14", price="11.9", source="旧工作簿价格快照"),
+                                      quote(as_of_date="2024-01-19", price="6", source=history.STOCK_SOURCE)])
+        pts = weekly_stock_series(self.s, "2024-01-21")["points"]
+        self.assertEqual(pts[0]["priceDates"], ["2024-01-12"])
+        self.assertEqual((pts[0]["stocksPnlCny"], pts[1]["stocksPnlCny"], pts[1]["wowPnlCny"]), (4, 5, 1))
+        self.assertTrue(weekly_stock_series(self.s, "2024-01-17")["points"][-1]["warnings"])
+
+    def test_closure_exempts_only_the_last_session_during_known_holiday(self):
+        self.broker()
+        self.config("market_calendar", {"A股": {"2024-01-12": "2024-01-22"}})
+        self.s.write("trades", [trade()])
+        self.s.write("price_quotes", [quote(as_of_date="2024-01-12")])
+        points = weekly_stock_series(self.s, "2024-01-23")["points"]
+        self.assertEqual([p["stocksPnlCny"] for p in points], [4, 4, None])
+        self.assertEqual(points[1]["insight"]["stale"], 0)
+        self.s.write("price_quotes", [quote(as_of_date="2024-01-11")])
+        self.assertEqual(weekly_stock_series(self.s, "2024-01-21")["missingWeeks"], 1)
 
     def test_weekly_coverage_and_signed_debt(self):
         self.config("accounts", {"A": dict(kind="bank", name="A <test>"), "H": dict(kind="household")})

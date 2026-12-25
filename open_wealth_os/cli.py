@@ -35,7 +35,7 @@ from .storage import FIELDS, FinanceError, Store, complete, iso_date, parse_date
 from .sync import count_bad_rows, normalize_md_row, sync
 from .vault_bridge import write_sync_notice
 from .trades import SIDES, load_positions, portfolio, reconcile
-from .weekly_curve import weekly_household_series
+from .weekly_curve import weekly_household_series, weekly_stock_series
 from .workflows import health_gate, post_write_summary, sync_statements_workflow
 
 
@@ -209,6 +209,7 @@ def parser():
     nw_wk = cmd.add_parser("networth-weekly", help="家庭资产周度变化曲线与异动检测")
     nw_wk.add_argument("--through", type=iso_date)
     nw_wk.add_argument("--weeks", type=int, default=52)
+    nw_wk.add_argument("--stocks-only", action="store_true", help="从首笔持仓起重算股票与 ETF 损益周线")
     gaps_cmd = cmd.add_parser("gap", help="登记与核销已知待补录/口径失真项").add_subparsers(dest="gap_command", required=True)
     gap_ls = gaps_cmd.add_parser("list", help="查看待补录与口径失真清单")
     gap_ls.add_argument("--all", action="store_true", help="包含已核销项")
@@ -248,6 +249,10 @@ def parser():
     mail.add_argument("--since",default="")
     mail.add_argument("--provider",default="all")
     cmd.add_parser("refresh-market")
+    history = cmd.add_parser("backfill-market", help="按持仓历史补缺失的日收盘价，默认只预览")
+    history.add_argument("--start", type=iso_date)
+    history.add_argument("--through", type=iso_date, help="截止日期，默认上周日")
+    history.add_argument("--apply", action="store_true", help="仅追加新行情，不改写已有记录")
     report=cmd.add_parser("build")
     report.add_argument("--week")
     report.add_argument("--month")
@@ -348,6 +353,8 @@ def run(store,args):
                                   (args.through or today).isoformat())
     if command == "networth-weekly":
         through = (args.through or today).isoformat()
+        if args.stocks_only:
+            return weekly_stock_series(store, through)
         return weekly_household_series(store, through, max_weeks=max(2, args.weeks), explain=True)
     if command == "gap":
         if args.gap_command == "list":
@@ -583,6 +590,9 @@ def run(store,args):
         return {name: len(rows) for name, rows in data.items()} | {"同步告警": data.warnings}
     if command=="refresh-market":
         return refresh(store)
+    if command == "backfill-market":
+        from .history import backfill
+        return backfill(store, start=args.start, through=args.through, apply=args.apply)
     if command=="build":
         year,week,_=today.isocalendar()
         return build(store,args.week or f"{year}-W{week:02d}",args.month or today.isoformat()[:7])

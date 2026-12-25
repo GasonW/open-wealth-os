@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from .storage import MARKETS, FinanceError, decimal, iso_date, ticker
 
 FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DEXCHUS,DEXHKUS"
+STOCK_SOURCE = "腾讯财经日收盘（不复权）"
 BENCHMARKS = {
     "VT": ("VT", "USD", "全球股票"),
     "HSI": ("2800.HK", "HKD", "恒生指数"),
@@ -87,6 +88,12 @@ class MarketData:
     def price(self, key, day):
         series = self.quotes[key]
         i = bisect_right(series, day, key=lambda row: row[0])
+        # A rounded workbook mark on Saturday/Sunday is not a new session.
+        # Prefer the actual nearby close, without modifying the source rows.
+        if i >= 2 and series[i-1][2] == "旧工作簿价格快照" and series[i-2][2] == STOCK_SOURCE:
+            snapshot = date.fromisoformat(series[i-1][0])
+            if snapshot.weekday() >= 5 and (snapshot - date.fromisoformat(series[i-2][0])).days <= 3:
+                return series[i-2]
         return series[i-1] if i else None
 
 
