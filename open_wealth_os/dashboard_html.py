@@ -3557,14 +3557,14 @@ def _self_check_block(payload):
 
 def _market_check(payload):
     checks = (payload.get("freshness") or {}).get("benchmarks", {})
-    if not checks:
+    if not checks or all(check.get("usable") for check in checks.values()):
         return ""
     counts = defaultdict(int)
     rows = []
     for key, check in checks.items():
-        verified = check["verification"] == "双源已核对"
-        label, color = (("暂停对比", "danger") if not check["usable"] else
-                        ("双源已核对", "ok") if verified else ("单源", "warn"))
+        if check.get("usable"):
+            continue
+        label, color = "暂停对比", "danger"
         counts[label] += 1
         parts = []
         if not check["usable"]:
@@ -3618,7 +3618,7 @@ def _attention_banner(payload):
                 has_danger = True
             items.append((cat, s["说明"]))
     if not items:
-        if any(c["status"] != "新鲜" for c in (payload.get("freshness") or {}).get("benchmarks", {}).values()):
+        if any(not c.get("usable") for c in (payload.get("freshness") or {}).get("benchmarks", {}).values()):
             return ""
         return '<p class="notice-line" id="signals-overview">账务已平账 · 数据均新鲜</p>'
     head = f'需关注 {len(items)} 项 · {items[0][0]}：{items[0][1]}'

@@ -237,6 +237,7 @@ class Health(unittest.TestCase):
         self.assertEqual(info["latest_date"], "2026-12-25")
         self.assertEqual(info["verification"], "备源自动接管")
         self.assertIn("腾讯财经+东方财富前复权", info["detail"])
+        self.assertEqual(_market_check({"freshness": {"benchmarks": {"CSI300": info}}}), "")
 
     def test_us_benchmark_auto_bridges_with_verified_anchors_when_yahoo_fails(self):
         self.store.settings["benchmarks"] = ["SPY"]
