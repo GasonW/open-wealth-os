@@ -1,8 +1,11 @@
 """Freshness and renewal checks against the local ledger as of a report date."""
 from calendar import monthrange
 from datetime import date
+import json
 
 from .i18n import account_label, asset_display
+from .market_calendar import CLOSE, expected_session
+from .market_health import benchmark_health
 
 FRESHNESS_CATEGORY = "数据新鲜度"
 DEFAULT_THRESHOLDS = {
@@ -88,10 +91,42 @@ def freshness_report(store, snapshots, manifest, positions, market, policies, ex
         observation("邮件结单", account, f"{account_label(account, store)}邮件结单", day,
                     limits["statement_feed_days"], "请检查邮箱结单同步并补齐缺月", period=period)
 
+    current = today == date.today()
+    sessions = {}
     for venue, code, currency in sorted({key[1:] for key in active}):
         quote = market.price((venue, code, currency), through)
+        if current and venue in CLOSE:
+            if venue not in sessions:
+                sessions[venue] = expected_session(venue, today, store.market_calendar)
+            expected = sessions[venue]
+            observation("持仓报价", f"{venue}:{code}", f"{asset_display(store, code, venue)}报价",
+                        date.fromisoformat(quote[0]) if quote else None, (today - expected).days,
+                        f"{venue}应到 {expected}，请刷新行情")
+            items[-1]["expected"] = str(expected)
+            continue
         observation("持仓报价", f"{venue}:{code}", f"{asset_display(store, code, venue)}报价",
                     date.fromisoformat(quote[0]) if quote else None, limits["market_quote_days"], "请刷新行情")
+    benchmarks = {}
+    if current and modules.get("portfolio") and (active or store.read("benchmark_quotes") or
+                                                  store.read("opening_balances") or store.read("trades")):
+        benchmarks = benchmark_health(store, today)
+        for key, check in benchmarks.items():
+            latest = check["latest_date"]
+            age = (today - date.fromisoformat(latest)).days if latest else None
+            note = check["detail"] + ("" if check["usable"] else "，当期对比暂停")
+            add("宽基行情", key, key + " 复权行情", latest, age, None, check["status"], note)
+            items[-1]["expected"] = check["expected"]
+    if current and modules.get("portfolio"):
+        try:
+            events = json.loads((store.state / "event-check.json").read_text())
+            age = (today - date.fromisoformat(events["day"])).days
+            failures = int(events["failed"])
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        else:
+            if failures and age >= 0:
+                note = f'{events["day"]} 分红与拆股检查有 {failures} 次来源查询失败，可能遗漏公司行动'
+                add("公司行动查询", "events", "分红与拆股检查", events["day"], age, None, "待更新", note)
     for currency in sorted(observed_currencies - {"CNY"}):
         fx = market.fx_observation(currency, through)
         observation("汇率", currency, f"{currency}/CNY 汇率", date.fromisoformat(fx[0]) if fx else None,
@@ -137,13 +172,18 @@ def freshness_report(store, snapshots, manifest, positions, market, policies, ex
     urgent = [
         row for row in items
         if row["status"] == "已过期"
+        or (row["category"] in {"宽基行情", "持仓报价"} and row["status"] == "缺失")
+        or (row["category"] == "宽基行情" and benchmarks[row["target"]].get("conflict"))
+        or row["category"] == "公司行动查询"
         or (row["category"] == "保险保障" and row["status"] == "待更新"
             and row["age_days"] is not None and row["age_days"] >= -14)
     ]
     return {
         "through": through,
+        "benchmarks": benchmarks,
         "items": items,
-        "alerts": [row["detail"] for row in items if row["status"] in {"已过期", "待更新"}],
+        "alerts": [row["detail"] for row in items if row["status"] in {"已过期", "待更新"}
+                   or row["status"] == "缺失" and row["category"] in {"宽基行情", "持仓报价"}],
         "urgent_items": urgent,
         "urgent_alerts": [row["detail"] for row in urgent],
     }

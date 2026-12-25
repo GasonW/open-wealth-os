@@ -23,8 +23,9 @@ from .i18n import (
     effective_category_aliases, normalize_account, normalize_side,
     remove_alias, upsert_category_alias, upsert_date_alias,
 )
-from .market import MarketData, refresh
-from .performance import annual_performance
+from .market import MarketData, refresh, refresh_benchmarks
+from .market_health import benchmark_health
+from .performance import performance_report
 from .plans import check, freeze, inventory, mirror, new_plan, promote_plan
 from .reconcile_audit import reconcile_audit
 from .reconcile_gaps import GAP_KINDS, add_gap, list_gaps, resolve_gap
@@ -248,7 +249,9 @@ def parser():
     mail=cmd.add_parser("sync-mail")
     mail.add_argument("--since",default="")
     mail.add_argument("--provider",default="all")
-    cmd.add_parser("refresh-market")
+    cmd.add_parser("refresh-market").add_argument("--benchmarks-only", action="store_true",
+                                                help="只刷新宽基并核对两路行情")
+    cmd.add_parser("market-health", help="离线查看宽基行情时点与双源核对结果")
     history = cmd.add_parser("backfill-market", help="按持仓历史补缺失的日收盘价，默认只预览")
     history.add_argument("--start", type=iso_date)
     history.add_argument("--through", type=iso_date, help="截止日期，默认上周日")
@@ -349,7 +352,7 @@ def run(store,args):
             "trades", "corporate_actions", "cashflows", "asset_snapshots",
         ))
         market = MarketData(store.read("fx_rates"), store.read("price_quotes"))
-        return annual_performance(store, trades, actions, flows, snapshots, market,
+        return performance_report(store, trades, actions, flows, snapshots, market,
                                   (args.through or today).isoformat())
     if command == "networth-weekly":
         through = (args.through or today).isoformat()
@@ -588,8 +591,10 @@ def run(store,args):
         mirror(store)
         write_sync_notice(store, data.warnings)
         return {name: len(rows) for name, rows in data.items()} | {"同步告警": data.warnings}
-    if command=="refresh-market":
-        return refresh(store)
+    if command == "market-health":
+        return benchmark_health(store)
+    if command == "refresh-market":
+        return refresh_benchmarks(store) if args.benchmarks_only else refresh(store)
     if command == "backfill-market":
         from .history import backfill
         return backfill(store, start=args.start, through=args.through, apply=args.apply)
@@ -692,7 +697,7 @@ def _run_cli(args):
     try:
         result = commands.bootstrap(args)
         if result is None:
-            readonly = (args.command in {"status", "check", "patrol", "schedule", "feishu"} and
+            readonly = (args.command in {"status", "check", "market-health", "freshness", "patrol", "schedule", "feishu"} and
                         not (args.command == "feishu" and args.operation == "pull" and not args.dry_run))
             store = Store(args.workspace, vault=args.vault, readonly=readonly)
             with store.lock(timeout=20):

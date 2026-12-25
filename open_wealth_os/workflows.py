@@ -164,6 +164,11 @@ def health_gate(store, through: str | date | None = None) -> dict:
                 add_action("fin workflow statements")
             elif item["category"] in {"持仓报价", "汇率"}:
                 add_action("fin refresh-market && fin build")
+            elif item["category"] == "宽基行情":
+                add_action("fin market-health")
+                add_action("fin refresh-market --benchmarks-only && fin build")
+            elif item["category"] == "公司行动查询":
+                add_action("fin event refresh && fin build")
             elif item["category"] == "账户快照":
                 add_action("fin snapshot add ...")
 
@@ -187,6 +192,8 @@ def health_gate(store, through: str | date | None = None) -> dict:
     return {
         "截至": day_str,
         "健康状态": state,
+        "宽基行情": {k: {field: row[field] for field in ("latest_date", "expected", "status", "verification", "usable")}
+                   for k, row in freshness["benchmarks"].items()},
         "阻断项": blockers,
         "需关注项": attention,
         "需立即关注": attention,

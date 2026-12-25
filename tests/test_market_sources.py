@@ -2,12 +2,14 @@
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from open_wealth_os import market
-from scripts import check_market_sources as probe
+from open_wealth_os import market, market_health
+from open_wealth_os import market_sources as probe
 
 DAYS = [date(2024, 1, n) for n in (2, 3, 4)]
 START, EX, END = DAYS
@@ -101,14 +103,16 @@ class MarketSourceTests(unittest.TestCase):
                 probe.fund_distributions()
 
     def test_benchmark_cache_survives_403_and_partial_http_200(self):
-        anchor = {"date": str(EX), "benchmark_id": "SPY", "adj_close": "49"}
+        anchor = {"date": str(EX), "benchmark_id": "SPY", "adj_close": "49", "symbol": "SPY", "currency": "USD"}
         chart = yahoo_chart()
         chart["indicators"]["adjclose"][0]["adjclose"][1] = None
         denied = HTTPError("https://example.invalid", 403, "", {}, None)
-        for responses in ([denied, denied], [yahoo_payload(chart)]):
-            store = Mock(settings={"benchmarks": ["SPY"]})
+        for responses in ([denied, denied], [yahoo_payload(chart)] * 2):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            store = Mock(state=Path(tmp.name), market_calendar={}, settings={"benchmarks": ["SPY"]})
             store.read.side_effect = lambda key: [anchor] if key == "benchmark_quotes" else []
-            with patch.object(market, "download", side_effect=responses):
-                result = market.refresh_benchmarks(store)
+            with patch.object(market, "download", side_effect=responses), patch.object(probe, "secondary", side_effect=denied):
+                result = market_health.refresh_benchmarks(store, now=datetime(2024, 1, 4, 23, tzinfo=timezone.utc))
             self.assertEqual(result["基准沿用缓存或无可用报价"], ["SPY"])
             store.write.assert_not_called()

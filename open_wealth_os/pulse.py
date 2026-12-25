@@ -46,6 +46,8 @@ def pulse(store, today, ack=False):
     urgent_details = set()
     for item in freshness.get("urgent_items", ()):
         band = f'freshness:{item["target"]}:{item["status"]}:{item.get("latest_date") or ""}'
+        if item["category"] == "宽基行情":
+            band += ":" + freshness["benchmarks"][item["target"]]["verification"]
         bands.add(band)
         urgent_details.add(item["detail"])
         if band not in previous:

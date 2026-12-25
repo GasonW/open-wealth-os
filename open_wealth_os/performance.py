@@ -449,3 +449,24 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
                     twr = (1 + rate) ** (365 / (through_day - first).days) - 1
         result["portfolio"] = dict(benchmarks=comparison, twr=twr, method=method)
     return result
+
+
+def performance_report(store, trades, actions, flows, snapshots, market, through, *, diagnostics=False):
+    """Keep historical ledger calculations intact. Publish only comparable terminal values."""
+    from .market_health import benchmark_health
+
+    report = annual_performance(store, trades, actions, flows, snapshots, market, through, diagnostics=diagnostics)
+    health = benchmark_health(store, through)
+    for group in (report, report.get("portfolio", {})):
+        for key, item in group.get("benchmarks", {}).items():
+            check = health[key]
+            item.update(quote_date=check["latest_date"], expected_date=check["expected"],
+                        verification=check["verification"], quote_note=check["detail"], quote_usable=check["usable"])
+            if check["usable"]:
+                continue
+            item.update(data_status="insufficient_data", reason=check["detail"],
+                        xirr=None, alpha=None, excess_pnl_cny=None, total_pnl_cny=None, end_nav_cny=None)
+            for year in item["years"]:
+                if year["end_date"] == str(through):
+                    year.update(end_nav_cny=None, pnl_cny=None, dietz_return=None)
+    return report

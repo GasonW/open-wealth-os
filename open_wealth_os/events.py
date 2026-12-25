@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from . import market
 from .i18n import normalize_account
-from .storage import MARKETS, FinanceError, complete, decimal, iso_date, ticker
+from .storage import MARKETS, FinanceError, atomic_write, complete, decimal, iso_date, ticker
 from .trades import ZERO
 
 PENDING = {"announced", "ex_pending_statement"}
@@ -247,10 +247,12 @@ def merge_event(rows, details):
     return row
 
 
-def yahoo_events(kind, code):
+def yahoo_events(kind, code, hosts=("query1", "query2")):
     symbol = quote(market.yahoo_symbol(kind, code))
     failures = []
-    for host in ("query1", "query2"):
+    if not hosts:
+        return [], [f"{kind} {code} Yahoo Finance 冷却中，稍后重查"]
+    for host in hosts:
         try:
             url = f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}?range=2y&interval=1d&events=div,split"
             result = json.loads(market.download(url), parse_float=Decimal)["chart"]["result"][0]
@@ -292,9 +294,9 @@ def eastmoney_events(code):
         return [], [f"A股 {code} 东方财富请求或解析失败"]
 
 
-def discover(key):
+def discover(key, hosts=("query1", "query2")):
     kind, code = key
-    rows, warnings = yahoo_events(kind, code)
+    rows, warnings = yahoo_events(kind, code, hosts)
     if kind == "A股":
         bonus, errors = eastmoney_events(code)
         rows += bonus
@@ -316,16 +318,30 @@ def refresh_events(store, today=None):
         )
     ]
     events = store.read("corporate_events")
+    # Provider revisions must not rewrite a rate already matched to a statement.
+    settled = {(r["market"], r["code"], r["account_id"], r["event_type"], r["ex_date"]): r
+               for r in events if r["status"] == "reconciled" and r["ex_date"]}
+    revisions = set()
     warnings = []
+    from .market_health import available_yahoo_hosts
+    hosts = available_yahoo_hosts(store)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for (kind, code), rows, errors in pool.map(discover, active_keys):
+        for (kind, code), rows, errors in pool.map(lambda key: discover(key, hosts), active_keys):
             warnings.extend(errors)
             # Process published A-share details before Yahoo's less precise per-share amounts.
             for details in sorted(rows, key=lambda r: (r["source"] == "Yahoo Finance", r["ex_date"] or r["announce_date"])):
                 for account in sorted(holdings.accounts[kind, code]):
+                    known = settled.get((kind, code, account, details["event_type"], details["ex_date"]))
+                    if known:
+                        if decimal(known["per_share"]) != decimal(details["per_share"]):
+                            revisions.add(f'{kind} {code} {details["ex_date"]} 已核销，保留原每股数值')
+                        continue
                     merge_event(events, dict(details, market=kind, code=code, currency=MARKETS[kind], account_id=account))
     items = reconcile_events(store, events, today)
-    return {s: sum(r["status"] == s for r in items) for s in LABELS} | {"items": items, "来源告警": warnings}
+    summary = dict(day=str(as_of_date), checked=len(active_keys), failed=len(warnings), revisions=len(revisions))
+    atomic_write(store.state / "event-check.json", json.dumps(summary) + "\n")
+    return {s: sum(r["status"] == s for r in items) for s in LABELS} | {
+        "items": items, "来源告警": warnings, "已核销差异": sorted(revisions)}
 
 
 def upsert_event(store, args, today):

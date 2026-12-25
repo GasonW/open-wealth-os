@@ -55,6 +55,7 @@ fin onboard status 2>/dev/null || true
   - 单笔成交：`fin trade add --date YYYY-MM-DD --account <ID> --market <美股|港股|A股> --ticker <代码> --side <买入|卖出> --quantity <股数> --price <价格> --currency <币种>`
   - 官方结单 PDF/XLSX/CSV：`fin reconcile <文件路径> --account <ID>`
 - **登记口径待补录（如资金在途赎回、跨户转账未到账）**：`fin gap add --account <ID> --target <对象> --reason <说明>`；核销用 `fin gap resolve <ID>`
+- **行情停更或超额收益异常**：先运行 `fin market-health` 核对报价日、应到日与来源状态。仅需刷新宽基时用 `fin refresh-market --benchmarks-only && fin build`。单源结果写明日期与核对限制，`usable=false` 时暂停该基准的当期对比，禁止用普通收盘价替换复权价。公司行动查询失败时单独重查 `fin event refresh`，不得据此认定没有分红。
 - **刷行情与重算看板**：`fin refresh-market && fin build`（交付时给出工作区 `reports/dashboard.html` 路径；若已开启飞书镜像，同步运行 `fin feishu push --dashboard-only` 更新飞书在线看板）
 
 ---

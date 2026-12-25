@@ -203,6 +203,7 @@ def run_watch(
             warnings.append(f"行情刷新异常：{exc}")
         try:
             ev = refresh_events(store)
+            market_status["已核销差异"] = ev.get("已核销差异", [])
             if ev.get("来源告警"):
                 warnings.extend(ev["来源告警"])
         except Exception as exc:

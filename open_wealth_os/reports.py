@@ -16,7 +16,7 @@ from .i18n import (
     asset_display,
 )
 from .market import MarketData
-from .performance import annual_performance
+from .performance import performance_report
 from .plans import inventory, mirror
 from .reconcile_audit import LIQUID_SNAPSHOT_TYPES, reconcile_audit
 from .signals import collect_signals, holding_values
@@ -288,7 +288,7 @@ def current(store, data, market, through):
     gaps = gap_rows(data["asset_snapshots"], trades, actions, flows, market, through, store=store)
     cards = inventory(store)
 
-    perf = annual_performance(store, trades, actions, flows, data["asset_snapshots"], market, through,
+    perf = performance_report(store, trades, actions, flows, data["asset_snapshots"], market, through,
                               diagnostics=(store.state / "onboarding.json").exists())
     payload = dashboard_data(store, data, market, through, positions, gaps, cards, trades, flows, cash,
                              performance=perf)

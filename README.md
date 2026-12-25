@@ -108,6 +108,8 @@ fin stage commit <BATCH_ID> --build         # 原子入账并重算看板
 fin stage undo <BATCH_ID>                   # 原子回滚该批次
 
 fin refresh-market && fin build             # 刷新行情并生成静态 HTML 看板
+fin market-health                           # 离线查宽基报价日期、核对结果和异常原因
+fin refresh-market --benchmarks-only && fin build  # 单独刷新宽基并重建看板
 fin backfill-market                         # 预览持仓历史缺少的日行情，默认截至上周日
 fin backfill-market --apply && fin build    # 只追加缺失报价，重新生成损益周线
 fin networth-weekly --stocks-only           # 从首笔交易或期初持仓起逐周查股票与 ETF 损益
@@ -122,7 +124,9 @@ fin counterfactual                          # 自动选取核心交易标的做�
 
 遇到长假，可在私有工作区的 `config/market_calendar.json` 按市场填写「最后交易日 → 休市截止日」映射，例如 `{"A股":{"2024-02-08":"2024-02-18"}}`。仅匹配该交易日的报价可以在休市期内继续使用，不补写虚构的交易日。
 
-排查宽基停更时，可在引擎目录运行 `python3 -B scripts/check_market_sources.py --benchmarks SPY QQQ`，只读对照两路公开行情和分红。详见[六只 ETF 实测与容灾建议](MARKET_RESILIENCE.md)。该工具不读取账本，也不自动切换正式数据源。
+刷新会按交易所收盘时间检查持仓与宽基，并对照最近 45 天的两路宽基行情与派息。看板顶部展开「宽基行情」即可查看日期和差异。备源暂时不可用时标明单源，报价过期或两源有明确冲突时暂停对应的当期对比。详见[检查规则与六只 ETF 实测](MARKET_RESILIENCE.md)。
+
+需要独立复测时，可在引擎目录运行 `python3 -B scripts/check_market_sources.py --benchmarks SPY QQQ`，只读对照两路公开行情和分红。该工具不读取账本，也不自动切换正式数据源。
 
 ### 多周期巡检与定时调度
 ```sh

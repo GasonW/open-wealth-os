@@ -9,7 +9,7 @@ from .dashboard_html import investment_metrics
 from .freshness import freshness_report
 from .onboarding import readiness
 from .opening import increments
-from .performance import annual_performance
+from .performance import performance_report
 from .reconcile_gaps import list_gaps
 from .reports import household_assets
 from .signals import holding_values
@@ -87,7 +87,8 @@ def returns(perf):
     summary = perf["summaries"]["全家庭合并"]
     rating = perf["portfolio"]
     available = summary["xirr"] is not None
-    benchmarks = {k: {f: v[f] for f in ("xirr", "alpha", "excess_pnl_cny", "reason", "data_status")}
+    benchmarks = {k: {f: v[f] for f in ("xirr", "alpha", "excess_pnl_cny", "reason", "data_status",
+                                         "quote_date", "expected_date", "verification", "quote_note")}
                   for k, v in rating["benchmarks"].items()} if available else {}
     missing = [k for k, b in benchmarks.items() if b["alpha"] is None]
     value = dict(xirr=summary["xirr"], twr_annualized=rating["twr"] if available else None,
@@ -95,7 +96,7 @@ def returns(perf):
     alpha = dimension(value, "estimated" if available else "insufficient_data",
                       rating["method"] if available else summary["reason"] or "现金流无法求解 XIRR",
                       "核对同现金流基准的行情和汇率" if available else "补齐期初与资金流水，观测满 30 天后更新期末估值",
-                      [f"{k} 缺基准行情或汇率" for k in missing])
+                      [benchmarks[k]["reason"] or f"{k} 缺基准行情或汇率" for k in missing])
     attr = perf["attribution"]
     gap = attr["timing_gap"]
     selection = dimension({k: attr[k] for k in ("timing_gap", "top_winners", "top_losers")},
@@ -143,7 +144,7 @@ def diagnose(store, through=None):
     through = str(through or date.today())
     trades, actions, flows, market, positions = load_positions(store, through)
     snapshots, expenses, policies = (store.read(k) for k in ("asset_snapshots", "expenses", "insurance_policies"))
-    perf = annual_performance(store, trades, actions, flows, snapshots, market, through, diagnostics=True)
+    perf = performance_report(store, trades, actions, flows, snapshots, market, through, diagnostics=True)
     household = household_assets(store, snapshots, positions, market, through)
     holdings = [dict(accountId=a, market=m, code=c, currency=ccy, valueCny=value)
                 for (a, m, c, ccy), value in holding_values(positions, market, through) if included(store, a)]

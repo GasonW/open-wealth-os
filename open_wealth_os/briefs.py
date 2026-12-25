@@ -155,6 +155,7 @@ def status(store, through):
         "截至": through, "运行模式": "Obsidian 与仓库双目录" if store.mirror_vault else "单目录",
         "基准币种": store.settings["base_currency"],
         "系统健康": gate["健康状态"],
+        "宽基行情": gate["宽基行情"],
         "阻断项": [item["说明"] for item in gate["阻断项"]],
         "需立即关注": [f'{item["类别"]} · {item["说明"]}' for item in gate["需关注项"]],
         "建议下一步": [cmd for i, cmd in enumerate(gate["建议下一步"]) if i < 4 or cmd.startswith("fin patrol ")],

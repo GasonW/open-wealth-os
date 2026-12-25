@@ -12,6 +12,7 @@ from urllib.parse import quote
 from . import weekly_chart
 from .accounts import account_owner, fund_accounts, included
 from .events import LABELS
+from .market import BENCHMARKS
 from .i18n import (
     CURRENCY_SYMBOLS,
     account_label,
@@ -1417,6 +1418,13 @@ table.data-table tbody tr:hover {
   color: var(--text);
 }
 .attention-banner li { margin: 4px 0; }
+.market-check { margin: 0 0 12px; font-size: 13px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+.market-check summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.market-check .badge { margin-left: 5px; }
+.quote-check { border-top: 1px solid var(--line); padding: 10px 0; }
+.quote-check div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.quote-check time { font-variant-numeric: tabular-nums; color: var(--muted-text); }
+.quote-check p { margin: 4px 0 0; font-size: 12px; color: var(--muted-text); overflow-wrap: anywhere; }
 .policy-alert-box {
   margin: 0 0 14px;
   padding: 10px 14px;
@@ -2505,6 +2513,9 @@ def _attribution_and_benchmark_block(payload):
     left_card = (
         '<div class="chart-card">'
         '<div class="chart-head"><p class="chart-title">同日同额基准对照</p></div>'
+        + "".join(_notice(f'{key} · {b.get("quote_date") or "缺报价"} · ' +
+                          ("对比暂停" if not b.get("quote_usable")
+                           else b["verification"])) for key, b in benchmarks.items() if b.get("verification"))
         + (f'<div class="attr-list" style="margin-bottom:12px">{"".join(bench_bars)}</div>' if bench_bars else _notice("满足 30 天观测期后自动解锁同日同额宽基对照"))
         + (_table(("对照基准", "基准盈亏", "超额 XIRR", "超额盈亏"), bench_rows) if bench_rows else "")
         + "</div>"
@@ -2614,7 +2625,7 @@ def _freshness_block(payload):
             attention_rows.append(item)
 
     if fresh_quotes:
-        latest_q = max((x["latest_date"] or "" for x in fresh_quotes), default="-")
+        latest_q = min((x["latest_date"] or "" for x in fresh_quotes), default="-")
         max_age = max((x["age_days"] or 0 for x in fresh_quotes), default=0)
         fresh_rows.append({
             "category": "行情报价",
@@ -2623,10 +2634,10 @@ def _freshness_block(payload):
             "age_days": max_age,
             "threshold_days": fresh_quotes[0]["threshold_days"],
             "status": "新鲜",
-            "detail": f'全部 {len(fresh_quotes)} 只在持标的均已更新至 {latest_q}',
+            "detail": f'按各市场收盘时间核对，最早一笔报价为 {latest_q}',
         })
     if fresh_fx:
-        latest_f = max((x["latest_date"] or "" for x in fresh_fx), default="-")
+        latest_f = min((x["latest_date"] or "" for x in fresh_fx), default="-")
         max_age = max((x["age_days"] or 0 for x in fresh_fx), default=0)
         fresh_rows.append({
             "category": "汇率报价",
@@ -2635,7 +2646,7 @@ def _freshness_block(payload):
             "age_days": max_age,
             "threshold_days": fresh_fx[0]["threshold_days"],
             "status": "新鲜",
-            "detail": f'全部 {len(fresh_fx)} 种外币汇率均已更新至 {latest_f}',
+            "detail": f'最早一笔汇率为 {latest_f}',
         })
 
     order_rank = {"已过期": 0, "缺失": 1, "待更新": 2, "新鲜": 3}
@@ -2648,7 +2659,8 @@ def _freshness_block(payload):
             st = item["status"]
             bcls = "badge-ok" if st == "新鲜" else ("badge-danger" if st == "已过期" else "badge-warn")
             age_str = f'{item["age_days"]} 天' if item.get("age_days") is not None else "—"
-            th_str = f'≤ {item["threshold_days"]} 天' if item.get("threshold_days") is not None else "—"
+            th_str = ("应到 " + item["expected"] if item.get("expected") else
+                      f'≤ {item["threshold_days"]} 天' if item.get("threshold_days") is not None else "—")
             out.append((
                 f'<strong>{_escape(item["label"])}</strong><div class="cell-note">{_escape(item["detail"])}</div>',
                 _escape(item["category"]),
@@ -3543,6 +3555,48 @@ def _self_check_block(payload):
     return f'<details class="ledger-expand"><summary>{_escape(label)}</summary>{inner}</details>'
 
 
+def _market_check(payload):
+    checks = (payload.get("freshness") or {}).get("benchmarks", {})
+    if not checks:
+        return ""
+    counts = defaultdict(int)
+    rows = []
+    for key, check in checks.items():
+        verified = check["verification"] == "双源已核对"
+        label, color = (("暂停对比", "danger") if not check["usable"] else
+                        ("双源已核对", "ok") if verified else ("单源", "warn"))
+        counts[label] += 1
+        parts = []
+        if not check["usable"]:
+            parts.append("应到 " + check["expected"])
+        if check.get("primary_error"):
+            parts.append("Yahoo " + check["primary_error"])
+        if check.get("conflict"):
+            parts.append(check["conflict"])
+        if check.get("secondary_error"):
+            parts.append("备源 " + check["secondary_error"])
+        if check.get("retry_at"):
+            parts.append("备源冷却至 " + check["retry_at"][:16].replace("T", " "))
+        if check.get("backup_date"):
+            parts.append("备源截至 " + check["backup_date"])
+        comparison = check.get("comparison")
+        if comparison:
+            parts.append(f'共同 {comparison["共同交易日"]} 日，最大偏差 {comparison["最大相对偏差_bp"]:.3f} bp')
+        for field, name in (("checked_at", "检查"), ("last_success", "上次更新"), ("last_verified", "上次核对通过")):
+            if check.get(field) and (field == "checked_at" or check[field] != check["checked_at"]):
+                parts.append(name + " " + check[field][:16].replace("T", " "))
+        text = " · ".join(parts) or "尚无本机核对记录"
+        name = BENCHMARKS[key][2] if key in {"CSI300", "HSI", "HSTECH"} else key
+        rows.append(f'<div class="quote-check"><div><strong>{_escape(name)}</strong>'
+                    f'<time>{_escape(check["latest_date"] or "缺报价")}</time>'
+                    f'<span class="badge badge-{color}">{label}</span></div><p>{_escape(text)}</p></div>')
+    summary = "".join(f'<span class="badge badge-{color}">{counts[label]} 项{label}</span>'
+                      for label, color in (("暂停对比", "danger"), ("单源", "warn"), ("双源已核对", "ok"))
+                      if counts[label])
+    return ('<details class="market-check" id="market-health"><summary>宽基行情' + summary +
+            '</summary>' + "".join(rows) + '</details>')
+
+
 def _attention_banner(payload):
     items = []
     has_danger = False
@@ -3550,7 +3604,11 @@ def _attention_banner(payload):
     for issue in audit_anomalies.get("统一审计") or ():
         has_danger = True
         items.append((f'{issue["severity"]} {issue["code"]}', issue["message"]))
+    separate = {row["detail"] for row in (payload.get("freshness") or {}).get("items", ())
+                if row["category"] == "宽基行情"}
     for s in payload.get("signals") or ():
+        if s["说明"] in separate:
+            continue
         cat = s["类别"]
         if cat in {"合规与对账待办", "口径待补录", "资产周度异动", "数据新鲜度", "分红提醒"}:
             if any(it[1] == s["说明"] for it in items):
@@ -3560,6 +3618,8 @@ def _attention_banner(payload):
                 has_danger = True
             items.append((cat, s["说明"]))
     if not items:
+        if any(c["status"] != "新鲜" for c in (payload.get("freshness") or {}).get("benchmarks", {}).values()):
+            return ""
         return '<p class="notice-line" id="signals-overview">账务已平账 · 数据均新鲜</p>'
     head = f'需关注 {len(items)} 项 · {items[0][0]}：{items[0][1]}'
     lis = "".join(f'<li><strong>{_escape(cat)}</strong> · {_escape(msg)}</li>' for cat, msg in items)
@@ -3889,6 +3949,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     {_onboarding_banner(payload)}
     <section class="kpi-strip" id="kpi-strip" aria-label="核心数据">{_kpis(payload, scopes)}</section>
     {_kpi_drawers(payload, scopes)}
+    {_market_check(payload)}
     {caution}{_attention_banner(payload)}
     <nav aria-label="看板视图">{tabs}</nav>
     <section class="panel panel-1">

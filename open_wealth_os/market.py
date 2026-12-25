@@ -6,7 +6,7 @@ import re
 from bisect import bisect_right
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from urllib.error import URLError
 from urllib.parse import quote
@@ -97,11 +97,11 @@ class MarketData:
         return series[i-1] if i else None
 
 
-def yahoo(asset):
+def yahoo(asset, hosts=("query1", "query2")):
     symbol = asset.get("yahoo_symbol")
     if not symbol:
         return None
-    for host in ("query1", "query2"):
+    for host in hosts:
         try:
             raw = download(f"https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?range=5d&interval=1d")
             meta = json.loads(raw, parse_float=Decimal)["chart"]["result"][0]["meta"]
@@ -118,84 +118,9 @@ def yahoo(asset):
     return None
 
 
-def yahoo_benchmark(benchmark_id, start=None, through=None):
-    symbol, currency, _ = BENCHMARKS[benchmark_id]
-    if start:
-        through = through or date.today()
-        begin = int(datetime.combine(start, time(), timezone.utc).timestamp()) - 86400
-        end = int(datetime.combine(through + timedelta(days=1), time(), timezone.utc).timestamp())
-        window = f"period1={begin}&period2={end}"
-    else:
-        window = "range=5d"
-    for host in ("query1", "query2"):
-        try:
-            url = f"https://{host}.finance.yahoo.com/v8/finance/chart/{quote(symbol)}?{window}&interval=1d"
-            result = json.loads(download(url), parse_float=Decimal)["chart"]["result"][0]
-            meta = result["meta"]
-            if meta["currency"] != currency:
-                continue
-            zone = ZoneInfo(meta["exchangeTimezoneName"])
-            session_end = meta.get("currentTradingPeriod", {}).get("regular", {}).get("end")
-            partial_day = (datetime.fromtimestamp(session_end, zone).date()
-                           if session_end and meta["regularMarketTime"] < session_end else None)
-            adjusted = result["indicators"]["adjclose"][0]["adjclose"]
-            rows = []
-            for stamp, price in zip(result["timestamp"], adjusted, strict=True):
-                if price is None:
-                    continue
-                day = datetime.fromtimestamp(stamp, zone).date()
-                if day == partial_day or (start and day < start) or (through and day > through):
-                    continue
-                rows.append(dict(date=day.isoformat(), benchmark_id=benchmark_id, symbol=symbol,
-                                 currency=currency, adj_close=str(decimal(price, positive=True)),
-                                 source="Yahoo Finance adjclose"))
-            if rows:
-                return sorted(rows, key=lambda row: row["date"])
-        except (OSError, KeyError, TypeError, IndexError, ValueError):
-            continue
-    return []
-
-
 def refresh_benchmarks(store):
-    cached = defaultdict(dict)
-    for row in store.read("benchmark_quotes"):
-        cached[row["benchmark_id"]][row["date"]] = row
-
-    from .opening import epoch
-    initial, starts = epoch(store, date.today())
-    first_days = [row["date"] for row in initial]
-    first_days.extend(row["date"] for row in store.read("cashflows")
-                      if row["type"] in {"DEPOSIT", "WITHDRAWAL"} and row["date"] > starts.get(row["account_id"], ""))
-    first_days.extend(row["trade_date"] for row in store.read("trades")
-                      if row["side"].startswith("TRANSFER") and row["trade_date"] > starts.get(row["account_id"], ""))
-
-    def fetch(benchmark_id):
-        anchors = cached.get(benchmark_id, {})
-        dates = first_days + list(anchors)
-        first = date.fromisoformat(min(dates)) if dates else None
-        return benchmark_id, yahoo_benchmark(benchmark_id, first)
-
-    updated, unavailable = [], []
-    with ThreadPoolExecutor(max_workers=len(BENCHMARKS)) as pool:
-        for benchmark_id, rows in pool.map(fetch, store.settings["benchmarks"]):
-            anchors = cached[benchmark_id]
-            fresh = {row["date"]: row for row in rows}
-            # Yahoo can revise the whole adjusted series after a distribution.
-            # Refresh the old anchors on the same basis before appending the latest close.
-            if not fresh or not anchors.keys() <= fresh.keys():
-                unavailable.append(benchmark_id)
-                continue
-            latest = max(fresh)
-            cached[benchmark_id] = fresh
-            updated.append(benchmark_id)
-    if updated:
-        store.write("benchmark_quotes", [
-            row for day, benchmark_id, row in sorted(
-                (day, benchmark_id, row)
-                for benchmark_id, anchors in cached.items() for day, row in anchors.items()
-            )
-        ])
-    return {"基准更新": updated, "基准沿用缓存或无可用报价": unavailable}
+    from .market_health import refresh_benchmarks as run
+    return run(store)
 
 
 def sina_symbol(asset):
@@ -396,8 +321,10 @@ def refresh(store):
         rate_index.setdefault((row["date"],row["currency"]),row)
     sina_keys = {(row["market"],row["code"]) for row in sina_quotes}
     missing = [asset for asset in assets if (asset["market"],asset["code"]) not in sina_keys]
+    from .market_health import available_yahoo_hosts
+    hosts = available_yahoo_hosts(store)
     with ThreadPoolExecutor(max_workers=10) as pool:
-        fallback = list(filter(None,pool.map(yahoo,missing)))
+        fallback = list(filter(None, pool.map(lambda asset: yahoo(asset, hosts), missing)))
 
     # Fetch public mutual fund NAVs and SGE gold spot price declared in the product ledger
     fund_codes = sorted({
