@@ -271,10 +271,10 @@ class Regressions(unittest.TestCase):
         d2 = _weekly_trend(pts, 2)
         d3 = _weekly_trend(pts, 3)
         self.assertIn("投资盈亏", d1)
-        self.assertIn("还贷降债", d1)
+        self.assertIn("负债减少", d1)
         self.assertIn("按账户明细", d1)
         self.assertIn("市场盈亏", d2)
-        self.assertIn("资金净进出", d2)
+        self.assertIn("资金调拨与汇兑", d2)
         self.assertIn('<b class="">-¥5,000.00</b>', d2)  # neutral color on sold position
         self.assertIn("股票盈亏", d3)
         self.assertIn("基金理财盈亏", d3)

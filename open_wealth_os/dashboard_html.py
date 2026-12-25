@@ -3155,10 +3155,14 @@ def _weekly_trend(pts, drawer):
                 if prop_chg:
                     rows.append(_dline("房产估值变动", _money(prop_chg, 2, signed=True)))
                 if debt_impact:
-                    d_label = "还贷降债" if debt_impact > 0 else "新增负债"
-                    rows.append(_dline(d_label, _money(debt_impact, 2, signed=True)))
+                    d_label = "负债减少" if debt_impact > 0 else "新增负债"
+                    d_sub = "房贷本金减少，净资产增加" if debt_impact > 0 else "负债余额增加"
+                    rows.append(_dline(d_label, _money(debt_impact, 2, signed=True), sub=d_sub))
                 if cash_other:
-                    rows.append(_dline("资金收支与校准", _money(cash_other, 2, signed=True)))
+                    rows.append(_dline(
+                        "现金、汇率与其他", _money(cash_other, 2, signed=True),
+                        sub="外币汇兑、活期变动与核验校准",
+                    ))
             elif drawer == 2:
                 wow_inv = Decimal(str(point["wowInvestCny"]))
                 net_flow = wow_inv - wow_pnl
@@ -3172,8 +3176,8 @@ def _weekly_trend(pts, drawer):
                     sub=" · ".join(pnl_sub_parts), cls=_pnl(wow_pnl),
                 ))
                 rows.append(_dline(
-                    "资金净进出", _money(net_flow, 2, signed=True),
-                    sub="调仓买卖与转入转出净额",
+                    "资金调拨与汇兑", _money(net_flow, 2, signed=True),
+                    sub="含货基转入转出、分红转现金与汇率折算",
                 ))
             else:
                 top_names = [
