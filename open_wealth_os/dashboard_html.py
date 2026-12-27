@@ -4000,15 +4000,38 @@ def _attention_banner(payload):
     )
 
 
+_ONBOARDING_HUMAN_HINTS = {
+    "profile_and_sync": "告诉助理家庭成员和想看的模块，定制专属家庭看板",
+    "accounts": "告诉助理有哪些银行卡和券商账户，开始汇总全家资产",
+    "initial_assets": "发给助理各账户当前余额截图，生成首份净资产全景",
+    "preferences": "告诉助理目标配置比例与备用金月数，解锁配置偏离提醒",
+    "patrol_and_connect": "告诉助理希望多久复盘一次（如每周），开启定期巡检提醒",
+}
+
+
 def _onboarding_banner(payload):
     progress = payload.get("onboarding")
     if not progress:
         return ""
+    steps = progress.get("steps") or {}
+    # Routine audit blockers (first_dashboard) belong in the operational action checklist below,
+    # never as a developer "run fin build/fin check" onboarding banner on a human-facing dashboard.
+    if steps:
+        pending_setup = [
+            k for k in _ONBOARDING_HUMAN_HINTS
+            if (steps.get(k) or {}).get("status") not in {"completed", "skipped"}
+        ]
+        next_key = pending_setup[0] if pending_setup else None
+    else:
+        cand = progress.get("next_step")
+        next_key = cand if cand in _ONBOARDING_HUMAN_HINTS else None
+    if not next_key:
+        return ""
     return (
         f'<aside class="onboarding-banner">'
-        f'<span><strong>上手引导</strong> · 已完成 {progress["completed"]}/6 '
+        f'<span><strong>初始配置</strong> · 已完成 {progress["completed"]}/6 '
         f'<progress max="6" value="{progress["completed"]}"></progress></span>'
-        f'<span>{_escape(progress.get("next_action") or "")}</span>'
+        f'<span>{_escape(_ONBOARDING_HUMAN_HINTS[next_key])}</span>'
         f'</aside>'
     )
 
