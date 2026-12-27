@@ -29,12 +29,13 @@ def legacy_holdings(store):
     return result
 
 
-def products(store, market, through):
+def products(store, market, through, *, include_refreshed_for=None):
     rows = store.read("wealth_holdings")
     _, starts = epoch(store, through)
     flows = [r for r in store.read("fund_cashflows") if r["date"] > starts.get(r["account_id"], "")]
+    refreshed_accts = include_refreshed_for or ()
     for row in rows:
-        if row["as_of"] > through:
+        if row["as_of"] > through and row["account_id"] not in refreshed_accts:
             continue
         mode = row["valuation_mode"]
         if mode not in {"unit_quote", "snapshot_bridged", "manual_value"}:

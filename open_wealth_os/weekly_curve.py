@@ -105,7 +105,7 @@ def _fund_and_mmf_metrics_at(
 
     fund_value = fund_pnl = ZERO
     funds = fund_accounts(store)
-    resolved = list(products(store, market, pt_str))
+    resolved = list(products(store, market, pt_str, include_refreshed_for=present_accounts - funds))
     for account in funds:
         value = sum((a["amount_cny"] or ZERO for a in household["accounts"] if a["account_id"] == account), ZERO)
         fund_value += value
@@ -397,6 +397,15 @@ def weekly_household_series(
         pt_str = pt_day.isoformat()
         positions, _ = portfolio(trades, actions, flows, market, pt_str, store=store)
         vals = account_valuations(store, trades, actions, flows, snapshots, market, pt_str)
+        # For historical weeks, mark full-ledger brokerage accounts to that week's
+        # actual closing quotes instead of freezing them on an older static snapshot.
+        if pt_str < day_str:
+            for acct_id, val in vals.items():
+                if (store.accounts.get(acct_id, {}).get("accounting_mode") == "full_ledger"
+                        and val.uses_snapshot and val.verified_snapshot_date != pt_str
+                        and val.has_capital_flows and val.calculated_nav_cny is not None):
+                    val.uses_snapshot = False
+                    val.effective_nav_cny = val.calculated_nav_cny
         hh = household_assets(store, snapshots, positions, market, pt_str, valuations=vals)
 
         financial = sum((a["amount_cny"] or ZERO for a in hh["accounts"] if a["basis"] not in ("房产", "负债")), ZERO)
