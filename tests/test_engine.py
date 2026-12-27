@@ -16,7 +16,7 @@ from open_wealth_os import cloud, history, notify, statements
 from open_wealth_os.accounts import defaults
 from open_wealth_os.cashflow_review import cashflow_review
 from open_wealth_os.counterfactual import counterfactual_report, _detect_behaviors
-from open_wealth_os.dashboard_html import _attention_banner, _onboarding_banner, _stock_history, _week_drivers, _weekly_trend
+from open_wealth_os.dashboard_html import _attention_banner, _stock_history, _week_drivers, _weekly_trend
 from open_wealth_os.briefs import status
 from open_wealth_os.events import Entitlements
 from open_wealth_os.market import MarketData
@@ -296,44 +296,6 @@ class Engine(unittest.TestCase):
         self.assertNotIn("REC-20261222-BANKCNY", html)
         self.assertNotIn("已除息公司行动待核销", html)
         self.assertEqual(html.count("涨乐 A 股"), 1)
-
-    def test_onboarding_banner_hides_operational_blockers_and_uses_human_copy(self):
-        # Routine audit blockers (only first_dashboard blocked) must not resurrect onboarding on mature dashboards.
-        mature = _onboarding_banner({
-            "onboarding": {
-                "completed": 5,
-                "next_step": "first_dashboard",
-                "next_action": "运行 fin build 和 fin check，处理阻断项",
-                "steps": {
-                    "profile_and_sync": {"status": "completed"},
-                    "accounts": {"status": "completed"},
-                    "initial_assets": {"status": "completed"},
-                    "first_dashboard": {"status": "blocked"},
-                    "preferences": {"status": "completed"},
-                    "patrol_and_connect": {"status": "skipped"},
-                },
-            }
-        })
-        self.assertEqual(mature, "")
-        # Genuine cold-start setup speaks human language (action + benefit) without leaking CLI commands.
-        cold = _onboarding_banner({
-            "onboarding": {
-                "completed": 3,
-                "next_step": "preferences",
-                "next_action": "确认基准与风险偏好，运行 fin onboard complete preferences",
-                "steps": {
-                    "profile_and_sync": {"status": "completed"},
-                    "accounts": {"status": "completed"},
-                    "initial_assets": {"status": "completed"},
-                    "first_dashboard": {"status": "completed"},
-                    "preferences": {"status": "partial"},
-                    "patrol_and_connect": {"status": "pending"},
-                },
-            }
-        })
-        self.assertIn("初始配置", cold)
-        self.assertIn("解锁配置偏离提醒", cold)
-        self.assertNotIn("fin ", cold)
 
     def test_weekly_stale_and_first_quotes_do_not_become_weekly_returns(self):
         self.broker()

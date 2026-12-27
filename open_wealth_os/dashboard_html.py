@@ -1674,29 +1674,6 @@ table.data-table tbody tr:hover {
 .kpi-drawer-note { margin: 10px 0 0; font-size: 12px; color: var(--muted-text); }
 """
 
-
-ONBOARDING_BANNER_CSS = """
-.onboarding-banner {
-  margin-bottom: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(29, 92, 255, 0.22);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-}
-.onboarding-banner progress {
-  width: 140px;
-  height: 8px;
-  accent-color: var(--accent-color);
-  vertical-align: middle;
-}
-"""
-
 STATIC_GROUPS = (
     ("ccy", "计价币种", (("ccy-cny", "人民币 CNY"), ("ccy-orig", "原币种"))),
     ("view", "看板视图", (("tab-1", "持仓"), ("tab-2", "收支"), ("tab-3", "保险"), ("tab-4", "流水"), ("tab-5", "资产负债"))),
@@ -4000,42 +3977,6 @@ def _attention_banner(payload):
     )
 
 
-_ONBOARDING_HUMAN_HINTS = {
-    "profile_and_sync": "告诉助理家庭成员和想看的模块，定制专属家庭看板",
-    "accounts": "告诉助理有哪些银行卡和券商账户，开始汇总全家资产",
-    "initial_assets": "发给助理各账户当前余额截图，生成首份净资产全景",
-    "preferences": "告诉助理目标配置比例与备用金月数，解锁配置偏离提醒",
-    "patrol_and_connect": "告诉助理希望多久复盘一次（如每周），开启定期巡检提醒",
-}
-
-
-def _onboarding_banner(payload):
-    progress = payload.get("onboarding")
-    if not progress:
-        return ""
-    steps = progress.get("steps") or {}
-    # Routine audit blockers (first_dashboard) belong in the operational action checklist below,
-    # never as a developer "run fin build/fin check" onboarding banner on a human-facing dashboard.
-    if steps:
-        pending_setup = [
-            k for k in _ONBOARDING_HUMAN_HINTS
-            if (steps.get(k) or {}).get("status") not in {"completed", "skipped"}
-        ]
-        next_key = pending_setup[0] if pending_setup else None
-    else:
-        cand = progress.get("next_step")
-        next_key = cand if cand in _ONBOARDING_HUMAN_HINTS else None
-    if not next_key:
-        return ""
-    return (
-        f'<aside class="onboarding-banner">'
-        f'<span><strong>初始配置</strong> · 已完成 {progress["completed"]}/6 '
-        f'<progress max="6" value="{progress["completed"]}"></progress></span>'
-        f'<span>{_escape(_ONBOARDING_HUMAN_HINTS[next_key])}</span>'
-        f'</aside>'
-    )
-
-
 EXPENSE_CLEAN_CSS = """
 .exp-table-clean th:nth-child(1),.exp-table-clean td:nth-child(1),
 .exp-table-clean th:nth-child(2),.exp-table-clean td:nth-child(2),
@@ -4331,7 +4272,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{_escape(title)}</title>
-<style>{DASHBOARD_CSS}{weekly_chart.CSS}{ONBOARDING_BANNER_CSS}{state_css}{EXPENSE_CLEAN_CSS}</style>
+<style>{DASHBOARD_CSS}{weekly_chart.CSS}{state_css}{EXPENSE_CLEAN_CSS}</style>
 </head>
 <body class="{body_class}">
 <div class="app-state">
@@ -4341,7 +4282,6 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
       <div class="masthead-title"><h1>{_escape(title)}</h1><p class="masthead-sub">{_escape(dates)} · 人民币基准</p></div>
       <div class="toolbar">{owner_toolbar}{_seg(0)}</div>
     </header>
-    {_onboarding_banner(payload)}
     <section class="kpi-strip" id="kpi-strip" aria-label="核心数据">{_kpis(payload, scopes)}</section>
     {_kpi_drawers(payload, scopes)}
     {_market_check(payload)}

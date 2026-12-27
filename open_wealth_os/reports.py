@@ -306,11 +306,7 @@ def current(store, data, market, through):
                  render_dashboard_html(payload, report_prefix=f"../vault/{REPORTS}/"))
     if (store.state / "onboarding.json").exists():
         from .onboarding import onboard
-        progress = onboard(store, through=through, performance=perf)
-        if progress["completed"] < 6:
-            payload["onboarding"] = progress
-            atomic_write(store.root / "reports/dashboard.html",
-                         render_dashboard_html(payload, report_prefix=f"../vault/{REPORTS}/"))
+        onboard(store, through=through, performance=perf)
     write_generated(store.vault / REPORTS / "财务看板.html", render_dashboard_html(payload))
     mirror_generated_views(store)
 

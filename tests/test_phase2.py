@@ -173,8 +173,10 @@ class PhaseTwo(unittest.TestCase):
             self.assertEqual(report["dimensions"][key]["status"], "insufficient_data")
         self.assertIsNone(report["dimensions"]["alpha_vs_beta"]["value"]["xirr"])
         html = (self.root / "reports/dashboard.html").read_text()
-        for text in ("已完成", "XIRR", "尚未解锁", "30 天", "1,700.00"):
+        for text in ("XIRR", "尚未解锁", "30 天", "1,700.00"):
             self.assertIn(text, html)
+        self.assertNotIn("onboarding-banner", html)
+        self.assertNotIn("上手引导", html)
         self.assertNotIn("0.00%", html)
         self.assertEqual(self.run_cli("diagnose", "--through", START)["unlocked"], [])
 
