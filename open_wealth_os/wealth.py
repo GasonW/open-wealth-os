@@ -29,14 +29,23 @@ def legacy_holdings(store):
     return result
 
 
-def products(store, market, through, *, include_refreshed_for=None):
+def products(store, market, through):
     rows = store.read("wealth_holdings")
     _, starts = epoch(store, through)
     flows = [r for r in store.read("fund_cashflows") if r["date"] > starts.get(r["account_id"], "")]
-    refreshed_accts = include_refreshed_for or ()
-    for row in rows:
-        if row["as_of"] > through and row["account_id"] not in refreshed_accts:
+    latest_by_id = {}
+    order = []
+    for idx, row in enumerate(rows):
+        if row["as_of"] > through:
             continue
+        ident = row["id"]
+        if ident not in latest_by_id:
+            order.append(ident)
+            latest_by_id[ident] = (row["as_of"], idx, row)
+        elif (row["as_of"], idx) >= (latest_by_id[ident][0], latest_by_id[ident][1]):
+            latest_by_id[ident] = (row["as_of"], idx, row)
+    active_rows = [latest_by_id[ident][2] for ident in order]
+    for row in active_rows:
         mode = row["valuation_mode"]
         if mode not in {"unit_quote", "snapshot_bridged", "manual_value"}:
             raise FinanceError(f"未知产品估值模式 {mode}")
@@ -62,7 +71,7 @@ def products(store, market, through, *, include_refreshed_for=None):
             delta = sum((decimal(f["amount_cny"]) for f in flows if f["account_id"] == acct
                          and row["as_of"] < f["date"] <= through and
                          (f["product"] in {row["name"], row["id"], row["sub_account"]} and f["product"]
-                          or sum(r["account_id"] == acct for r in rows) == 1)), Decimal(0))
+                          or sum(r["account_id"] == acct for r in active_rows) == 1)), Decimal(0))
             rv["value_cny"] += delta
             if rv["cost_cny"] is not None:
                 rv["cost_cny"] += delta

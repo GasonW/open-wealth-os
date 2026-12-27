@@ -45,6 +45,8 @@ def list_gaps(
     rows = store.read("pending_reconciliations")
     items = []
     for row in sorted(rows, key=lambda r: (r["status"] != "open", r["due_date"] or "9999-12-31", r["created_at"], r["id"])):
+        if row.get("created_at") and row["created_at"] > day_str:
+            continue
         if not include_resolved and row["status"] != "open":
             continue
         due = row.get("due_date") or ""

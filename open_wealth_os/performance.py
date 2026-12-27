@@ -428,28 +428,21 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
                 fund_cum_net = sum(prior_fund, ZERO)
         fund_year_nav = None
         if funds and fund_cum_net is not None:
-            if end == through_day:
-                f_vals = [current[a] for a in sorted(funds) if a in current and
-                          (current[a].verified_snapshot_date or current[a].has_capital_flows or current[a].latest_activity_date
-                           or current[a].coverage_status == "estimated_from_snapshot")]
-                if f_vals and all(v.effective_nav_cny is not None for v in f_vals):
-                    fund_year_nav = sum((v.effective_nav_cny for v in f_vals), ZERO)
-            else:
-                snaps_at = verified_snapshots(snapshots, "account_net", end.isoformat())
-                f_total, f_ok, f_seen = ZERO, True, False
-                for acct in sorted(funds):
-                    row = snaps_at.get(acct)
-                    if not row or row["date"][:4] != str(year):
-                        f_ok = False
-                        break
-                    fx = market.fx(row["currency"], end.isoformat())
-                    if fx is None:
-                        f_ok = False
-                        break
-                    f_total += decimal(row["amount"]) * fx
-                    f_seen = True
-                if f_ok and f_seen:
-                    fund_year_nav = f_total
+            f_source = current if end == through_day else account_valuations(
+                store, trades, actions, flows, snapshots, market, end, historical=True,
+            )
+            f_vals = [f_source[a] for a in sorted(funds) if a in f_source and
+                      (f_source[a].verified_snapshot_date or f_source[a].has_capital_flows
+                       or f_source[a].latest_activity_date
+                       or f_source[a].coverage_status == "estimated_from_snapshot")]
+            if f_vals and all(
+                v.effective_nav_cny is not None and (
+                    end == through_day
+                    or (v.verified_snapshot_date and 0 <= (end - date.fromisoformat(v.verified_snapshot_date)).days <= 45)
+                )
+                for v in f_vals
+            ):
+                fund_year_nav = sum((v.effective_nav_cny for v in f_vals), ZERO)
         years.append({
             "year": year, "period_label": label, "end_date": end.isoformat(),
             "begin_nav_cny": _money(begin), "stock_net_inflow_cny": _money(net),
@@ -512,9 +505,15 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
         if (stock_flow_coverage == "unverified_zero" or (fund_present and fund_flow_coverage == "unverified_zero"))
         else "observed"
     )
+    open_portfolio_gaps = [
+        r for r in store.read("pending_reconciliations")
+        if r.get("status") == "open" and r.get("account_id") in selected
+        and (not r.get("created_at") or r["created_at"] <= through)
+        and r.get("kind") in {"snapshot_gap", "in_transit", "double_count_risk"}
+    ]
     combined = _summary(sorted(stock_flows + fund_flows), combined_net, combined_nav, through_day,
                         changed=stock_changed or fund_changed,
-                        estimated=any(x["data_status"] == "estimated" for x in (stock, fund)),
+                        estimated=any(x["data_status"] == "estimated" for x in (stock, fund)) or bool(open_portfolio_gaps),
                         flow_coverage=combined_flow_coverage)
     stock_start = min((day for day, _ in stock_flows + stock_missing), default=None)
     result = {

@@ -277,7 +277,75 @@ class Engine(unittest.TestCase):
         self.assertIn("报价 2024-01-10 → 2024-03-01", html)
         self.assertIn("首次报价 2024-03-01", html)
         self.assertIn("不能按单周盈亏解读", html)
-        self.assertIn('for="wk-d3-r1-7">最大下降', html)
+        # Missing-quote weeks return None instead of fabricating a zero value or fake PnL jump.
+        self.assertIsNone(pts[-3]["investPnlCny"])
+        self.assertIsNone(pts[-3]["investTotalCny"])
+        self.assertIsNone(pts[-2]["wowPnlCny"])
+
+    def test_invariants_same_day_nav_append_only_holdings_and_no_zero_on_missing(self):
+        self.broker()
+        self.s.write("trades", [trade(quantity="100", price="10")])
+        self.s.write("cashflows", [{"id": "CF-1", "date": T0, "settle_date": T0, "account_id": "A",
+                                    "currency": "CNY", "type": "DEPOSIT", "code": "", "amount": "1500",
+                                    "group_id": "", "verification_status": "verified_statement", "source": "s", "note": ""}])
+        self.s.write("price_quotes", [
+            quote(as_of_date=T0, price="10"),
+            quote(as_of_date="2024-03-01", price="12"),
+            quote(as_of_date="2024-03-08", price="15"),
+        ])
+        self.s.write("asset_snapshots", [
+            snap(id="net1", date="2024-03-01", type="account_net", amount="1700"),
+        ])
+        # P0-1: Advancing `through` from 2024-03-10 to 2024-03-17 must NOT change 2024-03-10's net worth.
+        p_t1 = weekly_household_series(self.s, "2024-03-10")["points"][-1]
+        p_t2 = [p for p in weekly_household_series(self.s, "2024-03-17")["points"] if p["date"] == "2024-03-10"][0]
+        self.assertEqual(p_t1["netWorthCny"], p_t2["netWorthCny"])
+        self.assertEqual(p_t1["netWorthCny"], 2000.0)  # 500 cash + 100 * 15 MTM
+
+        # P0-2: Append-only (id, as_of) wealth_holdings rows prevent future clear-outs from leaking into history.
+        self.s.write("wealth_holdings", [
+            {"id": "W-1", "account_id": "B", "sub_account": "基金", "name": "测试基", "category": "基金",
+             "asset_class": "行业主题权益", "valuation_mode": "manual_value", "fund_code": "", "quote_code": "",
+             "shares": "", "gold_grams": "", "cost_amount": "1000", "value_amount": "1200", "cum_pnl_amount": "200",
+             "return_pct": "20", "currency": "CNY", "status": "在持", "as_of": "2024-03-01", "lookthrough_json": "{}", "note": ""},
+            {"id": "W-1", "account_id": "B", "sub_account": "基金", "name": "测试基", "category": "基金",
+             "asset_class": "行业主题权益", "valuation_mode": "manual_value", "fund_code": "", "quote_code": "",
+             "shares": "", "gold_grams": "", "cost_amount": "1000", "value_amount": "0", "cum_pnl_amount": "200",
+             "return_pct": "20", "currency": "CNY", "status": "已清仓", "as_of": "2024-03-10", "lookthrough_json": "{}", "note": ""},
+        ])
+        from open_wealth_os.wealth import products
+        from open_wealth_os.market import MarketData
+        mkt = MarketData(self.s.read("fx_rates"), self.s.read("price_quotes"))
+        early = list(products(self.s, mkt, "2024-03-05"))
+        late = list(products(self.s, mkt, "2024-03-10"))
+        self.assertEqual(len(early), 1)
+        self.assertEqual(float(early[0][1]["value_cny"]), 1200.0)
+        self.assertEqual(len(late), 1)
+        self.assertEqual(float(late[0][1]["value_cny"]), 0.0)
+
+        # P1-1: list_gaps ignores future-created gaps (no negative age).
+        from open_wealth_os.reconcile_gaps import list_gaps
+        self.s.write("pending_reconciliations", [{
+            "id": "REC-FUT", "created_at": "2024-03-20", "account_id": "A",
+            "target": "未来缺口", "kind": "in_transit", "impact_cny": "100.00",
+            "reason": "未来", "due_date": "2024-03-25", "status": "open", "resolved_at": "", "note": "",
+        }])
+        self.assertEqual(list_gaps(self.s, through="2024-03-10"), [])
+
+        # P0-3: Annual chart renders "缺报价" instead of 0.0万 / -本金 when end_nav_cny is None.
+        from open_wealth_os.dashboard_html import _performance_block
+        fake_perf = {
+            "years": [
+                {"year": 2024, "period_label": "2024", "end_date": "2024-12-31",
+                 "stock_net_inflow_cny": 100000.0, "fund_net_inflow_cny": 0.0,
+                 "cum_stock_inflow_cny": 100000.0, "end_nav_cny": None, "dietz_return": None, "pnl_cny": None},
+            ],
+            "summaries": {"股票": {"data_status": "insufficient_data"}, "基金": {}, "全家庭合并": {"data_status": "insufficient_data"}},
+            "benchmarks": {}, "attribution": {},
+        }
+        perf_html = _performance_block({"performance": fake_perf})
+        self.assertIn("缺报价", perf_html)
+        self.assertNotIn("-10.0万", perf_html)
 
     def test_weekly_sale_and_anomaly_remain_traceable(self):
         self.broker()

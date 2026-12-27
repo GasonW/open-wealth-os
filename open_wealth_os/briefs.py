@@ -171,7 +171,11 @@ def status(store, through):
         "家庭参考净资产": {
             **{k: plain_number(household[field]) for k, field in
                (("净资产", "total_cny"), ("已核验", "verified_cny"), ("待核", "provisional_cny"))},
-            **{label: f'{weekly["latest"][key+"Cny"]:+,.2f} ({weekly["latest"][key+"Pct"]:+.2f}%)'
+            **{label: (
+                f'{weekly["latest"][key+"Cny"]:+,.2f} ({weekly["latest"][key+"Pct"]:+.2f}%)'
+                + (f'（暂估，含 {len(weekly["latest"].get("pendingGaps") or [])} 项待核缺口）'
+                   if label == "周环比" and weekly["latest"].get("pendingGaps") else "")
+            )
                for label, key in (("周环比", "wowNetWorth"), ("金融资产周环比", "wowFinancial"))
                if weekly.get("latest") and not weekly["latest"].get("scopeChanged")
                and weekly["latest"].get(key+"Cny") is not None and weekly["latest"].get(key+"Pct") is not None},

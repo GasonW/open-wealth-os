@@ -111,6 +111,65 @@ def health_gate(store, through: str | date | None = None) -> dict:
                 "说明": f"{account_label(account, store)} {asset_display(store, code)} 股数差额 {diff}（{snap_day}）",
             })
 
+    from .reports import household_assets
+    from .valuation import verified_snapshots
+    from .wealth import products
+    from .storage import decimal
+
+    household = household_assets(store, snapshots, positions, market, day_str)
+    if household.get("incomplete"):
+        blockers.append({
+            "类别": "缺失估值",
+            "说明": f"以下账户缺报价或汇率无法估值：{'、'.join(household.get('missing_accounts') or [])}",
+        })
+        add_action("fin refresh-market && fin build")
+
+    # Per-account sub-item reconciliation check (catch stale product rows vs account_net)
+    net_snaps = verified_snapshots(snapshots, "account_net", day_str)
+    cash_snaps = verified_snapshots(snapshots, "cash", day_str)
+    mmf_snaps = verified_snapshots(snapshots, "mmf", day_str)
+    prod_rows = list(products(store, market, day_str))
+    for acct, cfg in sorted(store.accounts.items()):
+        if cfg.get("accounting_mode") != "snapshot_only" or acct not in net_snaps:
+            continue
+        net_row = net_snaps[acct]
+        net_fx = market.fx(net_row["currency"], day_str)
+        if net_fx is None:
+            continue
+        net_cny = decimal(net_row["amount"]) * net_fx
+        sub_cny = decimal(0)
+        has_sub = False
+        stale_prods = []
+        for (a, ccy), r in cash_snaps.items():
+            if a == acct:
+                fx = market.fx(ccy, day_str)
+                if fx is not None:
+                    sub_cny += decimal(r["amount"]) * fx
+                    has_sub = True
+        for (a, ccy), r in mmf_snaps.items():
+            if a == acct:
+                fx = market.fx(ccy, day_str)
+                if fx is not None:
+                    sub_cny += decimal(r["amount"]) * fx
+                    has_sub = True
+        for pf, rv in prod_rows:
+            if pf["account_id"] == acct and rv.get("value_cny") is not None:
+                sub_cny += rv["value_cny"]
+                has_sub = True
+                if pf["as_of"] < net_row["date"] and pf["valuation_mode"] == "manual_value":
+                    stale_prods.append(f'{pf["id"]}({pf["name"]})')
+        if has_sub and abs(net_cny - sub_cny) > decimal("500"):
+            diff_val = net_cny - sub_cny
+            stale_hint = f"；落后于总览的手工产品：{'、'.join(stale_prods[:3])}" if stale_prods else ""
+            attention.append({
+                "类别": "账户明细差额",
+                "优先级": "关注",
+                "目标": acct,
+                "账户": acct,
+                "状态": "存在差额",
+                "说明": f'{account_label(acct, store)} 总览快照（{net_row["date"]}）与子项合计差额 ¥{diff_val:+,.2f}{stale_hint}',
+            })
+
     # 2. Actionable non-blocking attention items
     for item in gap_info["open_items"]:
         attention.append({

@@ -69,18 +69,22 @@ def _describe_scope_change(prev_keys: set[tuple[str, str]], cur_keys: set[tuple[
     return "口径变更（" + "/".join(tags) + "）" if tags else "口径变更"
 
 
-def _stocks_metrics_at(positions, market, pt_str: str, detail=None) -> tuple[Decimal, Decimal]:
-    """Compute active stock market value and cumulative stock PnL (CNY) as of pt_str."""
+def _stocks_metrics_at(positions, market, pt_str: str, detail=None) -> tuple[Decimal | None, Decimal, bool]:
+    """Compute active stock market value, cumulative stock PnL (CNY), and missing-quote flag."""
     mkt_total = ZERO
     cum_pnl_total = ZERO
+    missing_val = False
     for (mkt, code, curr), p in merged_positions(positions).items():
         quote = market.price((mkt, code, curr), pt_str)
         price = quote[1] if quote else None
         fx = market.fx(curr, pt_str)
         cur_val = price * p.shares if price is not None else (ZERO if not p.shares else None)
         val_cny = cur_val * fx if cur_val is not None and fx else None
-        if p.shares > ZERO and val_cny is not None:
-            mkt_total += val_cny
+        if p.shares > ZERO:
+            if val_cny is None:
+                missing_val = True
+            else:
+                mkt_total += val_cny
         pnl = None
         if not p.missing_fx and not p.missing_cost:
             if p.shares > ZERO:
@@ -92,7 +96,7 @@ def _stocks_metrics_at(positions, market, pt_str: str, detail=None) -> tuple[Dec
         cum_pnl_total += pnl or ZERO
         if detail is not None:
             detail[mkt, code, curr] = (p, quote, val_cny, pnl)
-    return mkt_total, cum_pnl_total
+    return (None if missing_val else mkt_total), cum_pnl_total, missing_val
 
 
 def _fund_and_mmf_metrics_at(
@@ -105,7 +109,7 @@ def _fund_and_mmf_metrics_at(
 
     fund_value = fund_pnl = ZERO
     funds = fund_accounts(store)
-    resolved = list(products(store, market, pt_str, include_refreshed_for=present_accounts - funds))
+    resolved = list(products(store, market, pt_str))
     for account in funds:
         value = sum((a["amount_cny"] or ZERO for a in household["accounts"] if a["account_id"] == account), ZERO)
         fund_value += value
@@ -287,7 +291,7 @@ def weekly_stock_series(store, through, *, trades=None, actions=None, flows=None
         stamp = day.isoformat()
         positions, _ = portfolio(trades, actions, flows, market, stamp, opening_balances=opening)
         equity = {}
-        value, pnl = _stocks_metrics_at({k: p for k, p in positions.items() if included(store, k[0])},
+        value, pnl, _ = _stocks_metrics_at({k: p for k, p in positions.items() if included(store, k[0])},
                                        market, stamp, equity)
         changes = [note for d, notes in events.items() if previous_date < d <= stamp for note in notes]
         warnings = []
@@ -359,29 +363,47 @@ def weekly_household_series(
             start_day = max(start_day, baseline_day)
     endpoints = _week_endpoints(start_day, end_day, max_weeks=max_weeks)
 
-    gap_windows: list[tuple[date, dict]] = []
-    latest_verified: dict[str, date] = {}
+    gap_windows: list[tuple[date, date | None, dict]] = []
+    verified_dates_by_acct: dict[str, list[date]] = defaultdict(list)
     for row in snapshots:
         if (row["date"] <= day_str and row["type"] in {"account_net", "account_display", "holding", "cash", "mmf"}
                 and row["verification_status"].startswith("verified_")):
-            snap_d = date.fromisoformat(row["date"])
-            if row["account_id"] not in latest_verified or snap_d > latest_verified[row["account_id"]]:
-                latest_verified[row["account_id"]] = snap_d
+            verified_dates_by_acct[row["account_id"]].append(date.fromisoformat(row["date"]))
+    for ds in verified_dates_by_acct.values():
+        ds.sort()
     for row in store.read("pending_reconciliations"):
-        if row.get("status") != "open":
-            continue
         if row.get("kind") not in {"snapshot_gap", "in_transit", "double_count_risk"}:
             continue
-        acct = row.get("account_id") or ""
         created_d = date.fromisoformat(row["created_at"]) if row.get("created_at") else end_day
-        created_sun = created_d + timedelta(days=6 - created_d.weekday())
-        if row["kind"] in {"snapshot_gap", "double_count_risk"} and acct in latest_verified:
-            snap_d = latest_verified[acct]
-            snap_sun = snap_d + timedelta(days=6 - snap_d.weekday())
-            eff_sun = snap_sun + timedelta(days=7)
+        if created_d > end_day:
+            continue
+        acct = row.get("account_id") or ""
+        acct_dates = verified_dates_by_acct.get(acct, [])
+        if row.get("since_date"):
+            eff_from = date.fromisoformat(row["since_date"])
+        elif row["kind"] in {"snapshot_gap", "double_count_risk"}:
+            prior = [d for d in acct_dates if d <= created_d]
+            if prior:
+                snap_sun = prior[-1] + timedelta(days=6 - prior[-1].weekday())
+                eff_from = snap_sun + timedelta(days=1)
+            else:
+                eff_from = created_d
         else:
-            eff_sun = created_sun
-        gap_windows.append((eff_sun, {
+            eff_from = created_d
+        eff_until: date | None = None
+        if row["kind"] in {"snapshot_gap", "double_count_risk"}:
+            closing_after = [d for d in acct_dates if d > created_d]
+            if closing_after:
+                eff_until = closing_after[0]
+        if row.get("status") != "open":
+            closing = [d for d in acct_dates if d >= eff_from]
+            if closing:
+                eff_until = closing[0]
+            elif row.get("resolved_at"):
+                eff_until = date.fromisoformat(row["resolved_at"])
+            else:
+                continue
+        gap_windows.append((eff_from, eff_until, {
             "id": row["id"],
             "account": account_label(acct, store) if acct else "家庭全局",
             "target": row.get("target") or "",
@@ -397,29 +419,21 @@ def weekly_household_series(
         pt_str = pt_day.isoformat()
         positions, _ = portfolio(trades, actions, flows, market, pt_str, store=store)
         vals = account_valuations(store, trades, actions, flows, snapshots, market, pt_str)
-        # For historical weeks, mark full-ledger brokerage accounts to that week's
-        # actual closing quotes instead of freezing them on an older static snapshot.
-        if pt_str < day_str:
-            for acct_id, val in vals.items():
-                if (store.accounts.get(acct_id, {}).get("accounting_mode") == "full_ledger"
-                        and val.uses_snapshot and val.verified_snapshot_date != pt_str
-                        and val.has_capital_flows and val.calculated_nav_cny is not None):
-                    val.uses_snapshot = False
-                    val.effective_nav_cny = val.calculated_nav_cny
         hh = household_assets(store, snapshots, positions, market, pt_str, valuations=vals)
 
-        financial = sum((a["amount_cny"] or ZERO for a in hh["accounts"] if a["basis"] not in ("房产", "负债")), ZERO)
+        incomplete_hh = bool(hh.get("incomplete"))
+        financial = None if incomplete_hh else sum((a["amount_cny"] or ZERO for a in hh["accounts"] if a["basis"] not in ("房产", "负债")), ZERO)
         prop = sum((a["amount_cny"] or ZERO for a in hh["accounts"] if a["basis"] == "房产"), ZERO)
         debt = sum((-(a["amount_cny"] or ZERO) for a in hh["accounts"] if a["basis"] == "负债"), ZERO)
-        net_worth = hh["total_cny"]
+        net_worth = None if incomplete_hh else hh["total_cny"]
 
         equity, funds = ({}, {}) if explain else (None, None)
-        stocks, stocks_pnl = _stocks_metrics_at(
+        stocks, stocks_pnl, stocks_missing = _stocks_metrics_at(
             {k: v for k, v in positions.items() if included(store, k[0])}, market, pt_str, equity)
         fund_bond_active, non_stock_pnl = _fund_and_mmf_metrics_at(
             store, hh, snapshots, fund_flows, market, pt_str, funds)
-        invest_total = stocks + fund_bond_active
-        invest_pnl = stocks_pnl + non_stock_pnl
+        invest_total = None if stocks_missing or stocks is None else stocks + fund_bond_active
+        invest_pnl = None if stocks_missing else stocks_pnl + non_stock_pnl
         keys = _scope_keys(hh)
 
         wow_nw = wow_nw_pct = wow_fin = wow_fin_pct = None
@@ -430,22 +444,26 @@ def weekly_household_series(
         anomaly_note = ""
 
         if prev_point is not None and prev_keys is not None:
-            prev_nw = Decimal(str(prev_point["netWorthCny"]))
-            prev_fin = Decimal(str(prev_point["financialCny"]))
-            prev_inv = Decimal(str(prev_point["investTotalCny"]))
-            prev_pnl = Decimal(str(prev_point["investPnlCny"]))
-            wow_nw = net_worth - prev_nw
-            wow_fin = financial - prev_fin
-            wow_invest = invest_total - prev_inv
-            wow_pnl = invest_pnl - prev_pnl
-            wow_nw_pct = (wow_nw / abs(prev_nw) * Decimal("100")) if prev_nw else None
-            wow_fin_pct = (wow_fin / abs(prev_fin) * Decimal("100")) if prev_fin else None
-            wow_invest_pct = (wow_invest / abs(prev_inv) * Decimal("100")) if prev_inv else None
+            prev_nw = Decimal(str(prev_point["netWorthCny"])) if prev_point["netWorthCny"] is not None else None
+            prev_fin = Decimal(str(prev_point["financialCny"])) if prev_point["financialCny"] is not None else None
+            prev_inv = Decimal(str(prev_point["investTotalCny"])) if prev_point["investTotalCny"] is not None else None
+            prev_pnl = Decimal(str(prev_point["investPnlCny"])) if prev_point["investPnlCny"] is not None else None
+            if net_worth is not None and prev_nw is not None:
+                wow_nw = net_worth - prev_nw
+                wow_nw_pct = (wow_nw / abs(prev_nw) * Decimal("100")) if prev_nw else None
+            if financial is not None and prev_fin is not None:
+                wow_fin = financial - prev_fin
+                wow_fin_pct = (wow_fin / abs(prev_fin) * Decimal("100")) if prev_fin else None
+            if invest_total is not None and prev_inv is not None:
+                wow_invest = invest_total - prev_inv
+                wow_invest_pct = (wow_invest / abs(prev_inv) * Decimal("100")) if prev_inv else None
+            if invest_pnl is not None and prev_pnl is not None:
+                wow_pnl = invest_pnl - prev_pnl
 
             if keys != prev_keys:
                 scope_changed = True
                 scope_note = _describe_scope_change(prev_keys, keys)
-            else:
+            elif wow_fin is not None and wow_nw is not None:
                 fin_jump = (
                     abs(wow_fin) >= ANOMALY_FIN_DIFF_CNY
                     and wow_fin_pct is not None
@@ -466,8 +484,10 @@ def weekly_household_series(
                         "请核查是否存在跨户双计、大额出入金未同步或漏录快照"
                     )
 
-        pt_sun = pt_day + timedelta(days=6 - pt_day.weekday())
-        pt_gaps = [info for eff_sun, info in gap_windows if pt_sun >= eff_sun]
+        pt_gaps = [
+            info for eff_from, eff_until, info in gap_windows
+            if pt_day >= eff_from and (eff_until is None or pt_day < eff_until)
+        ]
         point = {
             "week": week_label,
             "date": pt_str,
@@ -478,7 +498,7 @@ def weekly_household_series(
             "stocksCny": _q2(stocks),
             "fundBondActiveCny": _q2(fund_bond_active),
             "investTotalCny": _q2(invest_total),
-            "stocksPnlCny": _q2(stocks_pnl),
+            "stocksPnlCny": None if stocks_missing else _q2(stocks_pnl),
             "investPnlCny": _q2(invest_pnl),
             "accountCount": len(hh["accounts"]),
             "wowNetWorthCny": _q2(wow_nw),

@@ -270,6 +270,9 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
         if missing[account]:
             summary["coverage"].append(f"{label}有 {missing[account]} 个在持标的缺报价或汇率")
 
+    missing_accounts = [a["account"] for a in summary["accounts"] if a["amount_cny"] is None]
+    summary["incomplete"] = bool(missing_accounts)
+    summary["missing_accounts"] = missing_accounts
     summary["total_cny"] = summary["verified_cny"] + summary["provisional_cny"]
     summary["coverage"].insert(0, "汇总覆盖已登记资产与负债。账户总额优先取已核验快照，后续交易与入出金按账本估值，汇率取报告日。")
     summary["observed_holdings"] = [

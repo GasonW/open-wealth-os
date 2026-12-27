@@ -275,8 +275,13 @@ def account_valuations(store, trades, actions, flows, snapshots, market, through
             value.coverage_status = "estimated_from_snapshot"
         if row and not value.latest_activity_date and account not in opening and not details:
             value.calculated_nav_cny = value.reported_nav_cny
+        same_day_required = (
+            mode == "full_ledger" and value.has_capital_flows and value.calculated_nav_cny is not None
+        )
         value.uses_snapshot = bool(row and not value.snapshot_stale and (
-            not historical or (end - date.fromisoformat(row["date"])).days <= VALUATION_WINDOW_DAYS))
+            row["date"] == through if same_day_required
+            else (not historical or (end - date.fromisoformat(row["date"])).days <= VALUATION_WINDOW_DAYS)
+        ))
         value.effective_nav_cny = value.reported_nav_cny if value.uses_snapshot else value.calculated_nav_cny
         if value.snapshot_stale:
             value.coverage_status = "stale_snapshot"

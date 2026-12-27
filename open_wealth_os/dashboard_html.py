@@ -551,6 +551,7 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
 
     members = [m["id"] for m in store.settings["members"]]
     buckets = {key: defaultdict(Decimal) for key in members}
+    cash_by_owner = defaultdict(Decimal)
     stock = defaultdict(Decimal)
     pnl = defaultdict(Decimal)
     stock_realized = defaultdict(Decimal)
@@ -570,7 +571,10 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
         if fx is None:
             missing_fx.add(r["currency"])
         else:
-            buckets[owner]["现金货币"] += decimal(r["amount"]) * fx
+            val_cny = decimal(r["amount"]) * fx
+            buckets[owner]["现金货币"] += val_cny
+            if r["type"] == "cash":
+                cash_by_owner[owner] += val_cny
     all_holdings = active_holdings + household.get("observed_holdings", [])
     for r in all_holdings:
         acct = r.get("accountId", "")
@@ -720,12 +724,15 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
                     groups[item["group"]] += decimal(item["valueCny"] or 0)
         active = sum(groups.values(), ZERO)
         invest = stocks + active
+        cash_real = sum((cash_by_owner[o] for o in owners), ZERO)
+        residual = fin - invest - cash_real
         views[scope] = dict(
             debtRatioPct=round(float(debt / (net + debt) * 100), 1) if net + debt > ZERO else 0.0,
             financialCny=_q(fin), propertyCny=_q(homes), debtCny=_q(debt),
             mortgageCny=_q(mortgage), otherDebtCny=_q(debt - mortgage), homeEquityCny=_q(homes - mortgage),
             grossCny=_q(net + debt), netWorthCny=_q(net), stocksCny=_q(stocks),
-            investTotalCny=_q(invest), fundBondActiveCny=_q(active), otherCashCny=_q(fin - invest),
+            investTotalCny=_q(invest), fundBondActiveCny=_q(active),
+            cashCny=_q(cash_real), valuationResidualCny=_q(residual), otherCashCny=_q(fin - invest),
             stocksPnlCny=_q(stock_pnl), investPnlCny=_q(stock_pnl + product_pnl),
             stocksRealizedCny=_q(sum((stock_realized[o] for o in owners), ZERO)),
             stocksUnrealizedCny=_q(sum((stock_unrealized[o] for o in owners), ZERO)),
@@ -2116,9 +2123,11 @@ def _kpi_drawers(payload, scopes):
         if (m.get("mmfCny") or 0) > 0:
             rows.append(_drow("货币基金 / 活钱货基（T+0）", _money(m.get("mmfCny"))))
         rows.append(_drow(f"{sn}在持投资合计", _money(m.get("investTotalCny")), total=True))
-        if abs(m.get("otherCashCny") or 0) >= 1:
-            rows.append(_drow("其他现金及账户估值差额", _money(m.get("otherCashCny")), sub=True))
-        note = f'以上在持投资 + 其他现金及账户估值差额 = 金融资产 {_money(m.get("financialCny"))}，已全额计入上方净资产，不重复叠加。'
+        if abs(m.get("cashCny") or 0) >= 1:
+            rows.append(_drow("活期与公积金现金", _money(m.get("cashCny")), sub=True))
+        if abs(m.get("valuationResidualCny") or 0) >= 1:
+            rows.append(_drow("未拆明细 / 估值口径差额", _money(m.get("valuationResidualCny"), signed=True), sub=True))
+        note = f'以上在持投资 + 活期与公积金现金 + 口径差额 = 金融资产 {_money(m.get("financialCny"))}，已全额计入上方净资产，不重复叠加。'
         d2_parts.append(f'<div class="only-{slug}"><div class="kpi-rows">{"".join(rows)}</div><p class="kpi-drawer-note">{_escape(note)}</p></div>')
 
     # Drawer 3: Cumulative investment PnL breakdown
@@ -2305,10 +2314,10 @@ def _performance_block(payload):
             if fnd_unlocked else (_unlock_note(fnd) if fnd.get("cum_net_inflow_cny") or fnd.get("end_nav_cny") else "暂无场外基金历史流水"),
         ),
         (
-            "全家庭合并年化 XIRR",
+            "本人证券与基金合并 XIRR",
             _pct_str(cmb.get("xirr")) if cmb_unlocked else "尚未解锁",
             _pnl(cmb.get("xirr")) if cmb_unlocked else "",
-            f'合计净投入 {_wan(cmb.get("cum_net_inflow_cny"))} · 当前 {_wan(cmb.get("end_nav_cny"))} · 累计盈亏 {_money(cmb.get("total_pnl_cny"), 0, signed=True)}'
+            f'已建绩效账本合计：净投入 {_wan(cmb.get("cum_net_inflow_cny"))} · 当前 {_wan(cmb.get("end_nav_cny"))} · 累计盈亏 {_money(cmb.get("total_pnl_cny"), 0, signed=True)}（不含配偶银行理财/基金）'
             if cmb_unlocked else _unlock_note(cmb),
         ),
     ]
@@ -2340,12 +2349,16 @@ def _performance_block(payload):
         stk_in_w = max(0.0, (y.get("cum_stock_inflow_cny") or 0.0) / 10000.0)
         fnd_in_w = max(0.0, (y.get("cum_fund_inflow_cny") or 0.0) / 10000.0) if has_fund else 0.0
         tot_in_w = stk_in_w + fnd_in_w
-        nav_cny = (y.get("end_nav_cny") or 0.0) + ((y.get("fund_end_nav_cny") or 0.0) if has_fund else 0.0)
-        nav_w = max(0.0, nav_cny / 10000.0)
-        pnl_w = nav_w - tot_in_w
+        if y.get("end_nav_cny") is None:
+            nav_w = None
+            pnl_w = None
+        else:
+            nav_cny = y["end_nav_cny"] + (y["fund_end_nav_cny"] if has_fund else 0.0)
+            nav_w = max(0.0, nav_cny / 10000.0)
+            pnl_w = nav_w - tot_in_w
         series_rows.append((y, has_fund, stk_in_w, fnd_in_w, tot_in_w, nav_w, pnl_w))
 
-    max_raw = max([max(r[4], r[5]) for r in series_rows] + [10.0])
+    max_raw = max([max(r[4], r[5] if r[5] is not None else 0.0) for r in series_rows] + [10.0])
     y_step = 50.0 if max_raw > 130 else (30.0 if max_raw > 60 else (20.0 if max_raw > 35 else 10.0))
     max_y = _nice_ceil(max_raw * 1.15, y_step)
     tick_cnt = max(2, int(round(max_y / y_step)))
@@ -2355,7 +2368,7 @@ def _performance_block(payload):
         tick_cnt = 4
 
     has_any_fund = any(r[1] and r[3] > 0 for r in series_rows)
-    has_any_loss = any(r[6] < -0.05 for r in series_rows)
+    has_any_loss = any(r[6] is not None and r[6] < -0.05 for r in series_rows)
 
     c1_parts = [
         '<defs><pattern id="perfLossHatch" width="5" height="5" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'
@@ -2372,6 +2385,21 @@ def _performance_block(payload):
     for idx, (y, has_fund, stk_in_w, fnd_in_w, tot_in_w, nav_w, pnl_w) in enumerate(series_rows):
         cx = left + slot * (idx + 0.5)
         bx = cx - bar_w / 2
+        lbl = str(y["year"]) + ("*" if "YTD" in y.get("period_label", "") else "")
+        if nav_w is None or pnl_w is None:
+            stk_h = stk_in_w / max_y * plot_h
+            if stk_h > 0:
+                c1_parts.append(
+                    f'<rect x="{bx:.1f}" y="{bottom - stk_h:.1f}" width="{bar_w:.1f}" '
+                    f'height="{stk_h:.1f}" rx="2" fill="var(--chart-a)" opacity="0.35" stroke="var(--chart-a)" stroke-dasharray="3 2"/>'
+                )
+            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{max(16.0, bottom - stk_h - 6):.1f}" text-anchor="middle" style="fill:var(--warn);font-weight:600">缺报价</text>')
+            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 15}" text-anchor="middle" style="fill:var(--text);font-weight:600">{_escape(lbl)}</text>')
+            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 28}" text-anchor="middle" style="font-size:9.5px">本金{tot_in_w:.1f}</text>')
+            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 40}" text-anchor="middle" style="font-size:9.5px;fill:var(--muted-text)">待补报价</text>')
+            nav_pts.append((cx, None, None, False, has_fund))
+            continue
+
         nav_y = bottom - (nav_w / max_y * plot_h)
         if pnl_w >= 0:
             stk_h = stk_in_w / max_y * plot_h
@@ -2414,7 +2442,6 @@ def _performance_block(payload):
 
         scope_step = idx > 0 and has_fund != series_rows[idx - 1][1]
         nav_pts.append((cx, nav_y, nav_w, scope_step, has_fund))
-        lbl = str(y["year"]) + ("*" if "YTD" in y.get("period_label", "") else "")
         pnl_color = "var(--pos)" if pnl_w >= 0 else "var(--neg)"
         c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 15}" text-anchor="middle" style="fill:var(--text);font-weight:600">{_escape(lbl)}</text>')
         c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 28}" text-anchor="middle" style="font-size:9.5px">本金{tot_in_w:.1f}</text>')
@@ -2423,12 +2450,16 @@ def _performance_block(payload):
     for idx in range(1, len(nav_pts)):
         x0, y0, _, _, _ = nav_pts[idx - 1]
         x1, y1, _, scope_step, _ = nav_pts[idx]
+        if y0 is None or y1 is None:
+            continue
         dash = ' stroke-dasharray="4 3"' if scope_step else ""
         c1_parts.append(
             f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" '
             f'stroke="var(--chart-c)" stroke-width="2.3"{dash}/>'
         )
     for idx, (cx, ny, nv, scope_step, has_fund) in enumerate(nav_pts):
+        if ny is None or nv is None:
+            continue
         if scope_step:
             c1_parts.append(f'<circle cx="{cx:.1f}" cy="{ny:.1f}" r="4.3" fill="var(--surface)" stroke="var(--chart-c)" stroke-width="2.2"/>')
             badge_txt = "+纳入基金" if has_fund else "口径调整"
@@ -2597,7 +2628,7 @@ def _attribution_and_benchmark_block(payload):
     timing_gap = attr.get("timing_gap")
     timing_html = (
         '<div class="timing-strip">'
-        f'<div class="timing-cell"><p class="timing-lbl">时间加权 TWR</p><p class="timing-val {_pnl(twr_ann)}">{_escape(_pct_str(twr_ann))}</p></div>'
+        f'<div class="timing-cell"><p class="timing-lbl">时间加权收益 (Dietz近似)</p><p class="timing-val {_pnl(twr_ann)}">{_escape(_pct_str(twr_ann))}</p></div>'
         f'<div class="timing-cell"><p class="timing-lbl">资金加权 XIRR</p><p class="timing-val {_pnl(stk.get("xirr"))}">{_escape(_pct_str(stk.get("xirr")))}</p></div>'
         f'<div class="timing-cell"><p class="timing-lbl">加仓节奏差</p><p class="timing-val {_pnl(timing_gap)}">{_escape(_pct_str(timing_gap))}</p></div>'
         '</div>'
@@ -3197,7 +3228,8 @@ def _weekly_trend(pts, drawer):
         return f'<div class="wk-line"><span>{_escape(label)}{badge}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
 
     def reading(point):
-        amount = _money(point[series[0][0]], 2, signed=pnl)
+        raw_val = point[series[0][0]]
+        amount = "数据不足" if raw_val is None else _money(raw_val, 2, signed=pnl)
         head = (f'<div class="wk-price"><strong>{amount}</strong><span>{delta(point)}</span></div>'
                 f'<div class="wk-legend"><span class="wk-solo">{series[0][1]} · {_escape(point["date"])}</span>'
                 f'<div class="wk-multi">{legend}<span>· {_escape(point["date"])}</span></div></div>')
@@ -3207,9 +3239,9 @@ def _weekly_trend(pts, drawer):
         prev = prev_by_date.get(point["date"])
         boundary = _week_boundary(point, drawer)
         rows = []
-        if prev is not None and not boundary and point.get(change) is not None:
+        if prev is not None and not boundary and point.get(change) is not None and raw_val is not None:
             wow_pnl = Decimal(str(point.get("wowPnlCny") or 0))
-            stocks_pnl_chg = Decimal(str(point["stocksPnlCny"])) - Decimal(str(prev["stocksPnlCny"]))
+            stocks_pnl_chg = Decimal(str(point.get("stocksPnlCny") or 0)) - Decimal(str(prev.get("stocksPnlCny") or 0))
             funds_pnl_chg = wow_pnl - stocks_pnl_chg
             if drawer == 1:
                 wow_nw = Decimal(str(point["wowNetWorthCny"]))
@@ -3221,7 +3253,7 @@ def _weekly_trend(pts, drawer):
                     rows.append(_dline("房产估值变动", _money(prop_chg, 2, signed=True)))
                 if debt_impact:
                     d_label = "负债减少" if debt_impact > 0 else "新增负债"
-                    d_sub = "房贷本金减少，净资产增加" if debt_impact > 0 else "负债余额增加"
+                    d_sub = "贷款本金归还，负债余额下降（对应还款支出见现金项）" if debt_impact > 0 else "负债余额增加"
                     rows.append(_dline(d_label, _money(debt_impact, 2, signed=True), sub=d_sub))
                 gaps = point.get("pendingGaps") or []
                 if cash_other or gaps:

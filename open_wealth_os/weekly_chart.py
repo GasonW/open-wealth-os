@@ -325,7 +325,7 @@ def chart(pts, series, title, drawer, cuts, render_reading, *, history=False, pr
                 ranges[len(pts)-weeks] = f"近 {weeks} 周"
     name = "wk-stocks" if history else f"wk-d{drawer}"
     right_hint = (
-        '<span class="wk-line-legend"><span><i></i>已核平</span><span><i class="is-dash"></i>含待核对</span></span>'
+        '<span class="wk-line-legend"><span><i></i>常规记录</span><span><i class="is-dash"></i>含待核对</span></span>'
         if any(prov) else '<small>点按<span class="wk-drag">或横滑</span>查看</small>'
     )
     parts = [f'<article class="wk-card"><div class="wk-title"><strong>{title}</strong>{right_hint}</div>'
