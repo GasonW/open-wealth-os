@@ -73,6 +73,7 @@ CSS = """
 .wk-info small { display: block; font-size: 11px; }
 .wk-info b { white-space: nowrap; font-weight: 550; }
 .wk-info strong, .wk-line b:not(.pos):not(.neg) { color: var(--text); }
+.wk-line b.wk-unverified { color: var(--warn); font-weight: 600; }
 .wk-info p { margin: 4px 0; line-height: 1.55; }
 .wk-info .wk-warning { color: var(--warn); }
 .wk-gap-tag {

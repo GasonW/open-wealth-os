@@ -16,7 +16,7 @@ from open_wealth_os import cloud, history, notify, statements
 from open_wealth_os.accounts import defaults
 from open_wealth_os.cashflow_review import cashflow_review
 from open_wealth_os.counterfactual import counterfactual_report, _detect_behaviors
-from open_wealth_os.dashboard_html import _stock_history, _weekly_trend
+from open_wealth_os.dashboard_html import _attention_banner, _stock_history, _week_drivers, _weekly_trend
 from open_wealth_os.briefs import status
 from open_wealth_os.events import Entitlements
 from open_wealth_os.market import MarketData
@@ -253,6 +253,49 @@ class Engine(unittest.TestCase):
         self.assertIn("1 项余额待核对", prov_html)
         self.assertIn("暂估 <b class=\"\">+¥2,000.00</b>", prov_html)
         self.assertIn('stroke-dasharray="5 4"', prov_html)
+        # Account breakdown surfaces pending gaps inline and appends zero-delta accounts as 未更新.
+        self.assertIn("待核对</span>", prov_html)
+        drv = _week_drivers({
+            "pendingGaps": [
+                {"account": "招商香港", "target": "香港一卡通活期（HKD/USD）", "kind": "snapshot_gap"},
+                {"account": "境内银行", "target": "内地招行 0708 活期余额", "kind": "snapshot_gap"},
+            ],
+            "insight": {"accounts": [
+                {"name": "招商香港", "delta": -848.12, "event": ""},
+                {"name": "境内基金", "delta": -1000.0, "event": "已核验账户净值 → 账本估值"},
+                {"name": "境内银行", "delta": 0.0, "event": ""},
+            ]},
+        }, 1, collapsed=True)
+        self.assertIn("按账户明细（3 项）", drv)
+        self.assertIn('招商香港<span class="wk-gap-tag">待核对</span>', drv)
+        self.assertIn('境内银行<span class="wk-gap-tag">待核对</span>', drv)
+        self.assertIn('<b class="wk-unverified">未更新</b>', drv)
+        self.assertNotIn("已核验账户净值 → 账本估值", drv)
+
+    def test_attention_banner_action_checklist(self):
+        html = _attention_banner({
+            "accountLabels": {"ZHANGLE_CN": "涨乐 A 股"},
+            "audit": {"异常项": {"统一审计": [
+                {"severity": "P0", "code": "A01", "message": "ZHANGLE_CN 最近变动 2026-12-25 未被净值快照覆盖（2026-12-22）"},
+            ]}},
+            "signals": [
+                {"类别": "合规与对账待办", "说明": "P0 A01 · ZHANGLE_CN 最近变动 2026-12-25 未被净值快照覆盖（2026-12-22）"},
+                {"类别": "口径待补录", "说明": "[REC-20261222-BANKCNY] 境内银行 · 内地招行 0708 活期余额（估算影响 ~¥7,000）：快照停在 12-08（¥2,036.60），最新活期尚未补录 · 截止 2026-12-31"},
+                {"类别": "分红提醒", "说明": "2 笔已除息公司行动待核销"},
+                {"类别": "数据新鲜度", "说明": "母亲 · 某养老年金险(分红型)（某寿险） · 养老年金险缺续保日期，请补录"},
+            ],
+            "freshness": {"items": [], "benchmarks": {}},
+        })
+        self.assertIn("需处理 3 项 · 更新 2 个账户余额、补 1 份保单日期", html)
+        self.assertNotIn('id="signals-overview" open', html)
+        self.assertIn("拍一张涨乐 A 股最新资产截图", html)
+        self.assertIn("更新内地招行 0708 活期余额", html)
+        self.assertIn("补录母亲保单续保日期", html)
+        self.assertIn("12-31 前", html)
+        self.assertIn("有空补", html)
+        self.assertNotIn("REC-20261222-BANKCNY", html)
+        self.assertNotIn("已除息公司行动待核销", html)
+        self.assertEqual(html.count("涨乐 A 股"), 1)
 
     def test_weekly_stale_and_first_quotes_do_not_become_weekly_returns(self):
         self.broker()

@@ -5,6 +5,7 @@ import hashlib
 import html
 import json
 import math
+import re
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
@@ -458,6 +459,7 @@ def build_dashboard_payload(
 
     return {
         "asOf": through, "members": store.settings["members"], "modules": store.settings["enabled_modules"],
+        "accountLabels": {k: account_label(k, store) for k in store.accounts},
         "audit": audit_view,
         "performance": performance,
         "freshness": freshness,
@@ -1403,13 +1405,12 @@ table.data-table tbody tr:hover {
 .list-value { text-align: right; flex-shrink: 0; white-space: nowrap; }
 .attention-banner {
   margin: 0 0 14px;
-  background: var(--warn-soft);
+  background: var(--surface);
   border: 1px solid rgba(184, 107, 17, 0.28);
   border-radius: 12px;
   padding: 0 14px;
 }
 .attention-banner.is-danger {
-  background: var(--pos-soft);
   border-color: rgba(217, 56, 58, 0.30);
 }
 .attention-banner summary {
@@ -1418,14 +1419,47 @@ table.data-table tbody tr:hover {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-.attention-banner ul {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  font-size: 13px;
-  color: var(--text);
+.attention-banner summary::-webkit-details-marker { display: none; }
+.attention-banner summary::marker { content: ""; }
+.attn-sum-text { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+.attention-banner.is-danger .attn-dot { background: var(--pos); }
+.attn-chev { font-size: 11px; color: var(--muted-text); flex-shrink: 0; transition: transform .15s; }
+.attention-banner[open] .attn-chev { transform: rotate(90deg); }
+.attn-list {
+  border-top: 1px solid var(--line);
+  padding: 2px 0 6px;
 }
-.attention-banner li { margin: 4px 0; }
+.attn-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.attn-item:last-child { border-bottom: 0; }
+.attn-main { min-width: 0; }
+.attn-act { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4; }
+.attn-why { font-size: 12px; color: var(--muted-text); margin-top: 2px; line-height: 1.45; }
+.attn-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-top: 1px;
+}
+.pill-hi { background: var(--pos-soft); color: var(--pos); }
+.pill-md { background: var(--warn-soft); color: var(--warn); }
+.pill-lo { background: var(--surface-muted); color: var(--muted-text); }
 .market-check { margin: 0 0 12px; font-size: 13px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
 .market-check summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
 .market-check .badge { margin-left: 5px; }
@@ -3111,23 +3145,63 @@ def _week_context(point, drawer):
     return ""
 
 
+def _short_gap_target(gap):
+    return (gap.get("target") or gap.get("account") or "").split("（")[0].split("(")[0].strip()
+
+
+def _gap_subtext(gap_list):
+    names = []
+    for g in gap_list:
+        t = _short_gap_target(g)
+        if t and t not in names:
+            names.append(t)
+    if not names:
+        return "余额尚未更新"
+    shown = "、".join(names[:2]) + (f" 等 {len(names)} 项" if len(names) > 2 else "")
+    return f"{shown}尚未更新"
+
+
 def _week_drivers(point, drawer, *, collapsed=False):
     info = point.get("insight", {})
     key = "pnlDelta" if drawer == 3 else "delta"
     items = info.get("accounts", []) if drawer == 1 else info.get("securities", []) + info.get("funds", [])
     summary_label = ("按账户明细", "调仓与持仓明细", "标的贡献明细")[drawer - 1]
+    gaps_by_acct = defaultdict(list)
+    if drawer == 1:
+        for g in point.get("pendingGaps") or ():
+            acct_name = g.get("account") or ""
+            if acct_name:
+                gaps_by_acct[acct_name].append(g)
 
-    def line(row):
-        extra = f'<small>{_escape(row["event"])}</small>' if row.get("event") else ""
+    def line(row, *, is_account=False):
+        ev = row.get("event") or ""
+        # Hide internal valuation-basis switch jargon on household account rows; keep scope and share-count events.
+        if is_account and " → " in ev:
+            ev = ""
+        acct_gaps = gaps_by_acct.get(row["name"], ()) if is_account else ()
+        badge = '<span class="wk-gap-tag">待核对</span>' if acct_gaps else ""
+        sub_parts = [p for p in (ev, _gap_subtext(acct_gaps) if acct_gaps else "") if p]
+        extra = f'<small>{_escape(" · ".join(sub_parts))}</small>' if sub_parts else ""
         # Only pure market PnL uses red/green coloring; buys, sells, transfers and debt paydowns stay neutral.
         use_pnl_color = drawer == 3 or (
             drawer == 2 and not row.get("quantityChanged") and row.get("event") not in {"新纳入", "移出"}
         )
         cls = _pnl(row[key]) if use_pnl_color else ""
-        return (f'<div class="wk-line"><span>{_escape(row["name"])}{extra}</span>'
+        return (f'<div class="wk-line"><span>{_escape(row["name"])}{badge}{extra}</span>'
                 f'<b class="{cls}">{_money(row[key], 2, signed=True)}</b></div>')
 
-    rows = [line(r) for r in sorted(items, key=lambda r: -abs(r[key])) if r[key]]
+    nonzero_items = [r for r in sorted(items, key=lambda r: -abs(r[key])) if r[key]]
+    rows = [line(r, is_account=(drawer == 1)) for r in nonzero_items]
+    if drawer == 1 and gaps_by_acct:
+        seen = {r["name"] for r in nonzero_items}
+        for acct_name, acct_gaps in gaps_by_acct.items():
+            if acct_name in seen:
+                continue
+            rows.append(
+                f'<div class="wk-line"><span>{_escape(acct_name)}<span class="wk-gap-tag">待核对</span>'
+                f'<small>{_escape(_gap_subtext(acct_gaps))}</small></span>'
+                f'<b class="wk-unverified">未更新</b></div>'
+            )
     extra_rows = []
     if drawer == 3 and info.get("realizedDelta") is not None and info["realizedDelta"]:
         rd = info["realizedDelta"]
@@ -3761,35 +3835,169 @@ def _market_check(payload):
             '</summary>' + "".join(rows) + '</details>')
 
 
+def _shorten_reason(text, limit=36):
+    cleaned = re.sub(r"（[^）]*）|\([^)]*\)", "", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip("，。；· ")
+    first = cleaned.split("；")[0].strip("，。；· ")
+    if len(first) <= limit:
+        return first
+    cut = first[:limit]
+    for sep in ("，", "、", " "):
+        idx = cut.rfind(sep)
+        if idx >= limit // 2:
+            return cut[:idx].rstrip("，、 ") + "…"
+    return cut.rstrip("，、 ") + "…"
+
+
+def _format_attention_item(kind, text, acct_labels, *, issue=None):
+    """Map an audit issue or signal string to (rank, action, why, pill, pill_cls, bucket)."""
+    if issue is not None:
+        code = issue.get("code") or ""
+        msg = issue.get("message") or ""
+        if code == "A01":
+            m = re.match(r"^(\S+)\s+最近变动\s+(\d{4}-\d{2}-\d{2})\s+未被净值快照覆盖（(\d{4}-\d{2}-\d{2})）", msg)
+            if m:
+                acct_id, chg_day, snap_day = m.groups()
+                acct_name = acct_labels.get(acct_id, acct_id)
+                return (
+                    0,
+                    f"拍一张{acct_name}最新资产截图",
+                    f"{chg_day[5:]} 有变动，上次快照停在 {snap_day[5:]}",
+                    "优先", "pill-hi", "账户余额",
+                )
+        for aid, alabel in acct_labels.items():
+            if aid in msg:
+                msg = msg.replace(aid, alabel)
+        return (0, f"核对账务异常（{code}）" if code else "核对账务异常", _shorten_reason(msg, 44), "优先", "pill-hi", "账务核对")
+
+    if kind == "口径待补录":
+        m = re.match(r"^\[[^\]]+\]\s*([^·]+)·\s*([^：]+)：(.+)$", text)
+        if m:
+            acct_txt, target_raw, rest = (s.strip() for s in m.groups())
+            due_m = re.search(r"·\s*截止\s+(\d{4}-\d{2}-\d{2})(（已到期）)?", rest)
+            due_day = due_m.group(1) if due_m else ""
+            overdue = bool(due_m and due_m.group(2))
+            has_close_hint = "检测到" in rest and "新快照" in rest
+            reason = re.split(r"\s*·\s*(?:截止|检测到)", rest)[0].strip()
+            short_target = target_raw.split("（")[0].split("(")[0].strip()
+            if "缴存" in short_target:
+                act = f"完成{short_target.split('与')[0]}并更新余额"
+            elif any(k in short_target for k in ("更新", "补录", "核对")):
+                act = short_target
+            elif any(short_target.endswith(sfx) for sfx in ("余额", "快照", "净值")):
+                act = f"更新{short_target}"
+            else:
+                act = f"更新{short_target}余额"
+            why = "已有新快照，核对后即可销号" if has_close_hint else _shorten_reason(reason, 36)
+            if overdue:
+                pill, pcls, rank = "已到期", "pill-hi", 0
+            elif due_day:
+                pill, pcls, rank = f"{due_day[5:]} 前", "pill-md", 1
+            else:
+                pill, pcls, rank = "待更新", "pill-md", 1
+            return (rank, act, why, pill, pcls, "账户余额")
+        if "跨户双计" in text or "外部入金" in text:
+            return (0, "核查大额入金是否存在跨户双计", _shorten_reason(text, 44), "优先", "pill-hi", "账务核对")
+        return (1, "补录账户口径记录", _shorten_reason(text, 44), "待更新", "pill-md", "账户余额")
+
+    if kind == "数据新鲜度":
+        parts = [p.strip() for p in text.split(" · ")]
+        if len(parts) >= 3 and ("续保" in text or "保单" in text or "保障截止日" in text):
+            member = parts[0]
+            prod = re.sub(r"（[^）]*）|\([^)]*\)", "", parts[1]).strip()
+            tail = parts[-1]
+            if "缺续保" in tail:
+                return (2, f"补录{member}保单续保日期", f"{prod}缺续保日", "有空补", "pill-lo", "保单资料")
+            if "已超过" in tail:
+                dm = re.search(r"(\d{4}-\d{2}-\d{2})", tail)
+                when = dm.group(1) if dm else ""
+                return (0, f"核对{member}过期保单状态", f"{prod}已过截止日 {when}".strip(), "已过期", "pill-hi", "保单资料")
+            if "到达续保" in tail:
+                dm = re.search(r"(\d{4}-\d{2}-\d{2})", tail)
+                pill = f"{dm.group(1)[5:]} 前" if dm else "待续保"
+                return (1, f"确认{member}保单续保安排", f"{prod}临近到期", pill, "pill-md", "保单资料")
+            return (2, f"核实{member}保单状态", prod, "有空补", "pill-lo", "保单资料")
+        if "报价" in text or "汇率" in text:
+            return (1, "刷新行情与汇率", _shorten_reason(text, 40), "待更新", "pill-md", "行情与结单")
+        if "结单" in text:
+            return (1, "补齐最新邮件结单", _shorten_reason(text, 40), "待更新", "pill-md", "行情与结单")
+        return (1, "更新过期待核数据", _shorten_reason(text, 40), "待更新", "pill-md", "行情与结单")
+
+    if kind == "资产周度异动":
+        return (0, "核查本周资产异常波动", _shorten_reason(text, 44), "优先", "pill-hi", "账务核对")
+
+    if "PDF 结单待核验" in text:
+        return (1, "核验待处理 PDF 结单", _shorten_reason(text, 42), "待处理", "pill-md", "账务核对")
+    if "iCloud 冲突" in text:
+        return (0, "合并 iCloud 冲突文件", _shorten_reason(text, 42), "优先", "pill-hi", "账务核对")
+    if "门禁违规" in text:
+        return (1, "补齐成交对应的计划卡", _shorten_reason(text, 42), "待处理", "pill-md", "账务核对")
+    return (1, "核对账务对账项", _shorten_reason(text, 44), "待处理", "pill-md", "账务核对")
+
+
 def _attention_banner(payload):
-    items = []
-    has_danger = False
+    acct_labels = dict(payload.get("accountLabels") or {})
+    for row in payload.get("householdAccounts") or ():
+        if row.get("account_id") and row.get("account"):
+            acct_labels.setdefault(row["account_id"], row["account"])
+    for row in (payload.get("audit") or {}).get("账户资金守恒") or ():
+        if row.get("account_id") and row.get("account"):
+            acct_labels.setdefault(row["account_id"], row["account"])
+
+    actions = []
+    seen_raw = set()
     audit_anomalies = (payload.get("audit") or {}).get("异常项") or {}
     for issue in audit_anomalies.get("统一审计") or ():
-        has_danger = True
-        items.append((f'{issue["severity"]} {issue["code"]}', issue["message"]))
+        msg = issue.get("message") or ""
+        prefixed = f'{issue.get("severity", "")} {issue.get("code", "")} · {msg}'.strip()
+        seen_raw.add(msg)
+        seen_raw.add(prefixed)
+        actions.append(_format_attention_item("统一审计", msg, acct_labels, issue=issue))
+
     separate = {row["detail"] for row in (payload.get("freshness") or {}).get("items", ())
                 if row["category"] == "宽基行情"}
     for s in payload.get("signals") or ():
-        if s["说明"] in separate:
+        msg = s["说明"]
+        if msg in separate or msg in seen_raw:
             continue
         cat = s["类别"]
-        if cat in {"合规与对账待办", "口径待补录", "资产周度异动", "数据新鲜度", "分红提醒"}:
-            if any(it[1] == s["说明"] for it in items):
-                continue
-            if (cat == "资产周度异动" or "已过期" in s["说明"] or "P0" in s["说明"]
-                    or "已到期" in s["说明"] or "跨户双计" in s["说明"] or "异常波动" in s["说明"]):
-                has_danger = True
-            items.append((cat, s["说明"]))
-    if not items:
+        # Passive broker dividend waits stay in the corporate-events section instead of the top action checklist.
+        if cat in {"合规与对账待办", "口径待补录", "资产周度异动", "数据新鲜度"}:
+            seen_raw.add(msg)
+            actions.append(_format_attention_item(cat, msg, acct_labels))
+
+    if not actions:
         if any(not c.get("usable") for c in (payload.get("freshness") or {}).get("benchmarks", {}).values()):
             return ""
         return '<p class="notice-line" id="signals-overview">账务已平账 · 数据均新鲜</p>'
-    head = f'需关注 {len(items)} 项 · {items[0][0]}：{items[0][1]}'
-    lis = "".join(f'<li><strong>{_escape(cat)}</strong> · {_escape(msg)}</li>' for cat, msg in items)
+
+    actions.sort(key=lambda it: it[0])
+    has_danger = any(it[0] == 0 for it in actions)
+    bucket_counts = defaultdict(int)
+    for it in actions:
+        bucket_counts[it[5]] += 1
+    bucket_phrases = (
+        ("账户余额", lambda n: f"更新 {n} 个账户余额"),
+        ("账务核对", lambda n: f"核对 {n} 项账务"),
+        ("保单资料", lambda n: f"补 {n} 份保单日期"),
+        ("行情与结单", lambda n: f"更新 {n} 项行情/结单"),
+    )
+    summary_parts = [fmt(bucket_counts[k]) for k, fmt in bucket_phrases if bucket_counts.get(k)]
+    head = f'需处理 {len(actions)} 项' + (f' · {"、".join(summary_parts)}' if summary_parts else "")
+    rows_html = "".join(
+        f'<div class="attn-item"><div class="attn-main">'
+        f'<div class="attn-act">{_escape(act)}</div>'
+        + (f'<div class="attn-why">{_escape(why)}</div>' if why else "")
+        + f'</div><span class="attn-pill {pcls}">{_escape(pill)}</span></div>'
+        for _, act, why, pill, pcls, _ in actions
+    )
     cls = "attention-banner is-danger" if has_danger else "attention-banner"
-    open_attr = " open" if has_danger else ""
-    return f'<details class="{cls}" id="signals-overview"{open_attr}><summary>{_escape(head)}</summary><ul>{lis}</ul></details>'
+    return (
+        f'<details class="{cls}" id="signals-overview">'
+        f'<summary><span class="attn-sum-text"><i class="attn-dot"></i>{_escape(head)}</span>'
+        f'<span class="attn-chev">▸</span></summary>'
+        f'<div class="attn-list">{rows_html}</div></details>'
+    )
 
 
 def _onboarding_banner(payload):
