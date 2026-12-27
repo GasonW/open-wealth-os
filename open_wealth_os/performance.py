@@ -376,6 +376,35 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
             label += " YTD"
         elif year == first.year and first.month != 1:
             label += f" ({first.month}–12月)"
+        fund_cum_net = None
+        if fund_flows and not missing_fund_fx and not (incomplete & funds):
+            prior_fund = [amount for day, amount in fund_flows if day <= end]
+            if prior_fund:
+                fund_cum_net = sum(prior_fund, ZERO)
+        fund_year_nav = None
+        if funds and fund_cum_net is not None:
+            if end == through_day:
+                f_vals = [current[a] for a in sorted(funds) if a in current and
+                          (current[a].verified_snapshot_date or current[a].has_capital_flows or current[a].latest_activity_date
+                           or current[a].coverage_status == "estimated_from_snapshot")]
+                if f_vals and all(v.effective_nav_cny is not None for v in f_vals):
+                    fund_year_nav = sum((v.effective_nav_cny for v in f_vals), ZERO)
+            else:
+                snaps_at = verified_snapshots(snapshots, "account_net", end.isoformat())
+                f_total, f_ok, f_seen = ZERO, True, False
+                for acct in sorted(funds):
+                    row = snaps_at.get(acct)
+                    if not row or row["date"][:4] != str(year):
+                        f_ok = False
+                        break
+                    fx = market.fx(row["currency"], end.isoformat())
+                    if fx is None:
+                        f_ok = False
+                        break
+                    f_total += decimal(row["amount"]) * fx
+                    f_seen = True
+                if f_ok and f_seen:
+                    fund_year_nav = f_total
         years.append({
             "year": year, "period_label": label, "end_date": end.isoformat(),
             "begin_nav_cny": _money(begin), "stock_net_inflow_cny": _money(net),
@@ -383,6 +412,8 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
             "pnl_cny": _money(pnl), "avg_capital_cny": _money(avg),
             "dietz_return": _dietz(begin, pnl, annual_flows, start, end),
             "cum_stock_inflow_cny": _money(stock_net),
+            "cum_fund_inflow_cny": _money(fund_cum_net),
+            "fund_end_nav_cny": _money(fund_year_nav),
             "cum_xirr": _portfolio_xirr(cum_flows, stock_nav, end, 90) if covered else None,
             "missing_prices": sorted(missing_prices), "missing_fx": sorted(missing_fx | missing_annual),
             "stock_snapshot_dates": snapshot_dates,

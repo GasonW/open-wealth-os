@@ -45,20 +45,17 @@ def _week_endpoints(start_day: date, end_day: date, max_weeks: int = 52) -> list
     return points[-max_weeks:]
 
 
-def _scope_keys(household: dict) -> set[tuple[str, str, bool]]:
+def _scope_keys(household: dict) -> set[tuple[str, str]]:
     keys = set()
     for row in household.get("accounts", ()):
         kind = row["basis"] if row["basis"] in {"房产", "负债"} else "金融账户"
-        is_oral = row["basis"] == "口述/待核账户总额"
-        keys.add((row["account_id"], kind, is_oral))
+        keys.add((row["account_id"], kind))
     return keys
 
 
-def _describe_scope_change(prev_keys: set[tuple[str, str, bool]], cur_keys: set[tuple[str, str, bool]]) -> str:
-    prev_base = {(a, k) for a, k, _ in prev_keys}
-    cur_base = {(a, k) for a, k, _ in cur_keys}
-    added = cur_base - prev_base
-    removed = prev_base - cur_base
+def _describe_scope_change(prev_keys: set[tuple[str, str]], cur_keys: set[tuple[str, str]]) -> str:
+    added = cur_keys - prev_keys
+    removed = prev_keys - cur_keys
     tags = []
     if any(k == "房产" for _, k in added):
         tags.append("+房产")
@@ -69,8 +66,6 @@ def _describe_scope_change(prev_keys: set[tuple[str, str, bool]], cur_keys: set[
         tags.append(f"+{len(other_added)}账户")
     if removed:
         tags.append(f"-{len(removed)}项")
-    if not tags and prev_keys != cur_keys:
-        tags.append("账户核验状态变化")
     return "口径变更（" + "/".join(tags) + "）" if tags else "口径变更"
 
 
@@ -357,12 +352,17 @@ def weekly_household_series(
         return {"asOf": day_str, "pointCount": 0, "points": [], "latest": None, "anomalies": [], "recentAnomaly": None}
 
     start_day = date.fromisoformat(min(snap_dates))
+    baseline = (store.settings or {}).get("networth_baseline_date")
+    if baseline:
+        baseline_day = date.fromisoformat(str(baseline))
+        if baseline_day <= end_day:
+            start_day = max(start_day, baseline_day)
     endpoints = _week_endpoints(start_day, end_day, max_weeks=max_weeks)
 
     points = []
     prev_point = None
     prev_inputs = None
-    prev_keys: set[tuple[str, str, bool]] | None = None
+    prev_keys: set[tuple[str, str]] | None = None
 
     for week_label, pt_day in endpoints:
         pt_str = pt_day.isoformat()

@@ -218,12 +218,22 @@ class Engine(unittest.TestCase):
         self.assertIn("账面差额 <b class=\"\">+¥500,000.00", html)
         self.assertIn("A &lt;test&gt;", html)
         self.assertNotIn("A <test>", html)
-        # A single new-scope observation is a point, never a line back to the prior total.
-        first = _weekly_trend(pts[:-2], 1).split('id="wk-d1-r1"')[0]
-        self.assertIn("近期 1 周", first)
-        self.assertNotIn('stroke-linejoin="round"', first)
-        self.assertNotIn("家庭净资产 100,000.00", first)
+        # A single new-scope observation on the latest point should never create a 1-point tab;
+        # it falls back to the full timeline and bridges the scope change with a dashed connector.
+        first = _weekly_trend(pts[:-2], 1)
+        self.assertNotIn("近期 1 周", first)
+        self.assertIn("全部 8 周", first)
+        self.assertIn('stroke-dasharray="4 3"', first)
+        self.assertIn('stroke="var(--warn)"', first)
+        self.assertIn("家庭净资产 100,000.00", first)
         self.assertIn("家庭净资产 600,000.00", first)
+
+        # networth_baseline_date clamps the household weekly curve to the inventory baseline.
+        cfg = dict(self.s.config("household"), networth_baseline_date="2024-02-25")
+        (self.root / "config/household.json").write_text(json.dumps(cfg))
+        clamped = weekly_household_series(Store(self.root), END, explain=True)["points"]
+        self.assertEqual([p["date"] for p in clamped], ["2024-02-25", "2024-03-03", "2024-03-10"])
+        self.assertFalse(any(p["scopeChanged"] for p in clamped))
 
     def test_weekly_stale_and_first_quotes_do_not_become_weekly_returns(self):
         self.broker()

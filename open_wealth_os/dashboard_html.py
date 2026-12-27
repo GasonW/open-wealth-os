@@ -2326,70 +2326,127 @@ def _performance_block(payload):
     if not has_chart_years:
         return _block("历年收益率（XIRR）", kpis_html)
 
-    # Chart 1: Annual Net Inflows (Stacked Stock + Fund, left axis) & Stock Year-End NAV (line, right axis)
-    w, h = 520, 220
-    left, right, top, bottom = 46, 474, 22, 182
+    # Chart 1: Single-axis Cumulative Principal (Stock + Fund when observed) + Cumulative PnL = Year-End NAV
+    w, h = 520, 236
+    left, right, top, bottom = 44, 506, 28, 178
     plot_w, plot_h = right - left, bottom - top
     n = len(years)
     slot = plot_w / max(n, 1)
-    bar_w = min(32.0, max(14.0, slot * 0.42))
+    bar_w = min(34.0, max(16.0, slot * 0.44))
 
-    totals_in = [max(0.0, (y.get("stock_net_inflow_cny") or 0.0) / 10000.0) + max(0.0, (y.get("fund_net_inflow_cny") or 0.0) / 10000.0) for y in years]
-    navs = [max(0.0, (y.get("end_nav_cny") or 0.0) / 10000.0) for y in years]
-    max_in_raw = max(totals_in + [10.0])
-    in_step = 30.0 if max_in_raw > 45 else 15.0
-    max_in = _nice_ceil(max_in_raw * 1.05, in_step)
-    max_nav_raw = max(navs + [10.0])
-    nav_step = 30.0 if max_nav_raw > 45 else 15.0
-    max_nav = _nice_ceil(max_nav_raw * 1.10, nav_step)
+    series_rows = []
+    for y in years:
+        has_fund = y.get("fund_end_nav_cny") is not None and y.get("cum_fund_inflow_cny") is not None
+        stk_in_w = max(0.0, (y.get("cum_stock_inflow_cny") or 0.0) / 10000.0)
+        fnd_in_w = max(0.0, (y.get("cum_fund_inflow_cny") or 0.0) / 10000.0) if has_fund else 0.0
+        tot_in_w = stk_in_w + fnd_in_w
+        nav_cny = (y.get("end_nav_cny") or 0.0) + ((y.get("fund_end_nav_cny") or 0.0) if has_fund else 0.0)
+        nav_w = max(0.0, nav_cny / 10000.0)
+        pnl_w = nav_w - tot_in_w
+        series_rows.append((y, has_fund, stk_in_w, fnd_in_w, tot_in_w, nav_w, pnl_w))
 
-    c1_parts = []
-    for k_idx in range(4):
-        frac = k_idx / 3
-        yy = bottom - frac * plot_h
+    max_raw = max([max(r[4], r[5]) for r in series_rows] + [10.0])
+    y_step = 50.0 if max_raw > 130 else (30.0 if max_raw > 60 else (20.0 if max_raw > 35 else 10.0))
+    max_y = _nice_ceil(max_raw * 1.15, y_step)
+    tick_cnt = max(2, int(round(max_y / y_step)))
+    if tick_cnt > 5:
+        y_step = _nice_ceil(max_y / 4.0, 10.0)
+        max_y = y_step * 4
+        tick_cnt = 4
+
+    has_any_fund = any(r[1] and r[3] > 0 for r in series_rows)
+    has_any_loss = any(r[6] < -0.05 for r in series_rows)
+
+    c1_parts = [
+        '<defs><pattern id="perfLossHatch" width="5" height="5" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">'
+        '<line x1="0" y1="0" x2="0" y2="5" stroke="var(--neg)" stroke-width="1.3" stroke-opacity="0.55"/></pattern></defs>'
+    ]
+    for k_idx in range(tick_cnt + 1):
+        val_t = y_step * k_idx
+        yy = bottom - (val_t / max_y) * plot_h
         cls = "svg-axis" if k_idx == 0 else "svg-grid"
         c1_parts.append(f'<line class="{cls}" x1="{left}" y1="{yy:.1f}" x2="{right}" y2="{yy:.1f}"/>')
-        c1_parts.append(f'<text class="svg-txt" x="{left - 6}" y="{yy + 4:.1f}" text-anchor="end">{max_in * frac:.0f}万</text>')
-        c1_parts.append(f'<text class="svg-txt" x="{right + 6}" y="{yy + 4:.1f}">{max_nav * frac:.0f}万</text>')
+        c1_parts.append(f'<text class="svg-txt" x="{left - 6}" y="{yy + 4:.1f}" text-anchor="end">{val_t:.0f}万</text>')
 
     nav_pts = []
-    for idx, y in enumerate(years):
+    for idx, (y, has_fund, stk_in_w, fnd_in_w, tot_in_w, nav_w, pnl_w) in enumerate(series_rows):
         cx = left + slot * (idx + 0.5)
-        stk_w = max(0.0, (y.get("stock_net_inflow_cny") or 0.0) / 10000.0)
-        fnd_w = max(0.0, (y.get("fund_net_inflow_cny") or 0.0) / 10000.0)
-        stk_h = stk_w / max_in * plot_h
-        fnd_h = fnd_w / max_in * plot_h
-        if stk_h > 0:
+        bx = cx - bar_w / 2
+        nav_y = bottom - (nav_w / max_y * plot_h)
+        if pnl_w >= 0:
+            stk_h = stk_in_w / max_y * plot_h
+            fnd_h = fnd_in_w / max_y * plot_h
+            pnl_h = pnl_w / max_y * plot_h
+            if stk_h > 0:
+                c1_parts.append(
+                    f'<rect x="{bx:.1f}" y="{bottom - stk_h:.1f}" width="{bar_w:.1f}" '
+                    f'height="{stk_h:.1f}" rx="2" fill="var(--chart-a)" opacity="0.86"/>'
+                )
+            if fnd_h > 0:
+                c1_parts.append(
+                    f'<rect x="{bx:.1f}" y="{bottom - stk_h - fnd_h:.1f}" width="{bar_w:.1f}" '
+                    f'height="{fnd_h:.1f}" rx="1.5" fill="var(--chart-b)" opacity="0.88"/>'
+                )
+            if pnl_h > 0.6:
+                pnl_y = bottom - stk_h - fnd_h - pnl_h
+                c1_parts.append(
+                    f'<rect x="{bx:.1f}" y="{pnl_y:.1f}" width="{bar_w:.1f}" '
+                    f'height="{pnl_h:.1f}" rx="2" fill="var(--pos)" opacity="0.82"/>'
+                )
+                if pnl_h >= 15.0:
+                    c1_parts.append(
+                        f'<text x="{cx:.1f}" y="{pnl_y + pnl_h / 2 + 3.5:.1f}" text-anchor="middle" '
+                        f'style="fill:#fff;font-size:9.5px;font-weight:600">+{pnl_w:.1f}</text>'
+                    )
+        else:
+            rem_h = max(0.0, nav_w / max_y * plot_h)
+            tot_h = tot_in_w / max_y * plot_h
+            loss_h = max(1.0, tot_h - rem_h)
+            if rem_h > 0:
+                c1_parts.append(
+                    f'<rect x="{bx:.1f}" y="{bottom - rem_h:.1f}" width="{bar_w:.1f}" '
+                    f'height="{rem_h:.1f}" rx="2" fill="var(--chart-a)" opacity="0.86"/>'
+                )
             c1_parts.append(
-                f'<rect x="{cx - bar_w / 2:.1f}" y="{bottom - stk_h:.1f}" width="{bar_w:.1f}" '
-                f'height="{stk_h:.1f}" rx="2" fill="var(--chart-a)" opacity="0.86"/>'
+                f'<rect x="{bx:.1f}" y="{bottom - tot_h:.1f}" width="{bar_w:.1f}" '
+                f'height="{loss_h:.1f}" fill="url(#perfLossHatch)" stroke="var(--neg)" stroke-width="1" stroke-dasharray="2 2"/>'
             )
-        if fnd_h > 0:
-            c1_parts.append(
-                f'<rect x="{cx - bar_w / 2:.1f}" y="{bottom - stk_h - fnd_h:.1f}" width="{bar_w:.1f}" '
-                f'height="{fnd_h:.1f}" rx="2" fill="var(--chart-b)" opacity="0.9"/>'
-            )
-        tot_w = stk_w + fnd_w
-        bar_top = bottom - stk_h - fnd_h
-        c1_parts.append(f'<text class="svg-val" x="{cx:.1f}" y="{max(12.0, bar_top - 4):.1f}" text-anchor="middle">{tot_w:.1f}</text>')
-        nav_y = bottom - (navs[idx] / max_nav * plot_h)
-        nav_pts.append((cx, nav_y, navs[idx], bar_top))
+
+        scope_step = idx > 0 and has_fund != series_rows[idx - 1][1]
+        nav_pts.append((cx, nav_y, nav_w, scope_step, has_fund))
         lbl = str(y["year"]) + ("*" if "YTD" in y.get("period_label", "") else "")
-        c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 18}" text-anchor="middle">{_escape(lbl)}</text>')
+        pnl_color = "var(--pos)" if pnl_w >= 0 else "var(--neg)"
+        c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 15}" text-anchor="middle" style="fill:var(--text);font-weight:600">{_escape(lbl)}</text>')
+        c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 28}" text-anchor="middle" style="font-size:9.5px">本金{tot_in_w:.1f}</text>')
+        c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 40}" text-anchor="middle" style="font-size:9.5px;font-weight:600;fill:{pnl_color}">{pnl_w:+.1f}万</text>')
 
-    pts_str = " ".join(f"{x:.1f},{y:.1f}" for x, y, _, _ in nav_pts)
-    c1_parts.append(f'<polyline fill="none" stroke="var(--chart-c)" stroke-width="2.4" stroke-linejoin="round" points="{pts_str}"/>')
-    for idx, (cx, ny, nv, bar_top) in enumerate(nav_pts):
-        c1_parts.append(f'<circle cx="{cx:.1f}" cy="{ny:.1f}" r="3.6" fill="var(--chart-c)"/>')
-        if idx > 0 or n <= 3:
-            bar_lbl_y = max(12.0, bar_top - 4)
-            ly = ny - 8
-            if abs(ly - bar_lbl_y) < 14:
-                ly = min(ny, bar_lbl_y) - 13
-            ly = max(12.0, min(bottom - 6.0, ly))
-            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{ly:.1f}" text-anchor="middle" style="fill:var(--chart-c);font-weight:600">{nv:.1f}万</text>')
+    for idx in range(1, len(nav_pts)):
+        x0, y0, _, _, _ = nav_pts[idx - 1]
+        x1, y1, _, scope_step, _ = nav_pts[idx]
+        dash = ' stroke-dasharray="4 3"' if scope_step else ""
+        c1_parts.append(
+            f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" '
+            f'stroke="var(--chart-c)" stroke-width="2.3"{dash}/>'
+        )
+    for idx, (cx, ny, nv, scope_step, has_fund) in enumerate(nav_pts):
+        if scope_step:
+            c1_parts.append(f'<circle cx="{cx:.1f}" cy="{ny:.1f}" r="4.3" fill="var(--surface)" stroke="var(--chart-c)" stroke-width="2.2"/>')
+            badge_txt = "+纳入基金" if has_fund else "口径调整"
+            bx_pos = max(left + 32, min(right - 32, cx))
+            by_pos = max(12.0, ny - 23.0)
+            c1_parts.append(
+                f'<rect x="{bx_pos - 26:.1f}" y="{by_pos - 10:.1f}" width="52" height="14" rx="7" '
+                f'fill="var(--warn-soft, rgba(217,119,6,0.14))"/>'
+                f'<text x="{bx_pos:.1f}" y="{by_pos:.1f}" text-anchor="middle" '
+                f'style="fill:var(--chart-c);font-size:9px;font-weight:600">{badge_txt}</text>'
+            )
+            ly = max(12.0, ny - 8.0)
+        else:
+            c1_parts.append(f'<circle cx="{cx:.1f}" cy="{ny:.1f}" r="3.6" fill="var(--chart-c)" stroke="var(--surface)" stroke-width="1.3"/>')
+            ly = max(12.0, ny - 9.0)
+        c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{ly:.1f}" text-anchor="middle" style="fill:var(--chart-c);font-weight:700">{nv:.1f}万</text>')
 
-    svg_inflow = f'<svg class="perf-svg" viewBox="0 0 {w} {h}" role="img" aria-label="逐年净投入与股票年末净值">{"".join(c1_parts)}</svg>'
+    svg_inflow = f'<svg class="perf-svg" viewBox="0 0 {w} {h}" role="img" aria-label="累计投入本金、累计损益与年末净值">{"".join(c1_parts)}</svg>'
 
     # Chart 2: Annual Stock Modified Dietz Returns (Diverging Bars)
     rets = [y.get("dietz_return") * 100.0 if y.get("dietz_return") is not None else None for y in years]
@@ -2397,7 +2454,7 @@ def _performance_block(payload):
     max_r = _nice_ceil(max(max(valid_rets + [15.0]) * 1.18, 15.0), 5.0)
     min_r = -_nice_ceil(max(abs(min(valid_rets + [-15.0])) * 1.18, 15.0), 5.0)
     span_r = max(1.0, max_r - min_r)
-    r_top, r_bot = 22.0, 178.0
+    r_top, r_bot = 28.0, 186.0
     r_h = r_bot - r_top
     zero_y = r_top + (max_r / span_r) * r_h
 
@@ -2428,15 +2485,19 @@ def _performance_block(payload):
 
     svg_ret = f'<svg class="perf-svg" viewBox="0 0 {w} {h}" role="img" aria-label="股票组合逐年收益率">{"".join(c2_parts)}</svg>'
 
+    c1_legend = ['<span><span class="dot" style="background:var(--chart-a)"></span>股票本金</span>']
+    if has_any_fund:
+        c1_legend.append('<span><span class="dot" style="background:var(--chart-b)"></span>基金本金</span>')
+    c1_legend.append('<span><span class="dot" style="background:var(--pos)"></span>累计盈利</span>')
+    if has_any_loss:
+        c1_legend.append('<span><span class="dot" style="background:transparent;border:1.5px dashed var(--neg)"></span>累计亏损</span>')
+    c1_legend.append('<span><span class="dot" style="background:var(--chart-c);border-radius:50%"></span>年末净值</span>')
+
     charts_html = f'''<div class="perf-charts">
       <div class="chart-card">
         <div class="chart-head">
-          <p class="chart-title">逐年净投入（左轴）与股票年末净值（右轴）</p>
-          <div class="chart-legend">
-            <span><span class="dot" style="background:var(--chart-a)"></span>股票投入</span>
-            <span><span class="dot" style="background:var(--chart-b)"></span>基金投入</span>
-            <span><span class="dot" style="background:var(--chart-c);border-radius:50%"></span>年末净值</span>
-          </div>
+          <p class="chart-title">累计投入本金 + 累计损益 = 年末净值（单轴同尺标）</p>
+          <div class="chart-legend">{"".join(c1_legend)}</div>
         </div>
         {svg_inflow}
       </div>

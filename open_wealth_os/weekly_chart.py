@@ -59,17 +59,18 @@ CSS = """
 .wk-legend span:last-child i { border-top-style: dashed; }
 .wk-plot, .wk-hit, .wk-guide { grid-area: 2 / 1; position: relative; }
 .wk-plot { width: 100%; align-self: start; }
+.wk-plot .svg-txt { font-size: 11px; }
 .wk-hit { z-index: 1; touch-action: pan-y pinch-zoom; }
-.wk-card .wk-hit { cursor: crosshair; }
+.wk-card .wk-hit { cursor: pointer; }
 .wk-pick:checked + label + .wk-reading { display: contents; }
 .wk-guide { pointer-events: none; z-index: 2; }
 .wk-guide::before {
-  content: ''; position: absolute; top: 4%; bottom: 14%; left: var(--x);
-  border-left: 1px dashed var(--muted-text);
+  content: ''; position: absolute; top: 8%; bottom: 18%; left: var(--x);
+  border-left: 1px dashed var(--muted-text); opacity: .65;
 }
 .wk-guide i {
   position: absolute; left: var(--x); transform: translate(-50%,-50%);
-  width: 11px; height: 11px; background: currentColor; border: 2px solid var(--surface);
+  width: 10px; height: 10px; background: currentColor; border: 2px solid var(--surface);
   border-radius: 50%; box-shadow: 0 0 0 2px currentColor;
 }
 .wk-info { grid-area: 4 / 1; background: var(--surface-muted); border-radius: 10px; padding: 10px 12px; }
@@ -87,6 +88,9 @@ CSS = """
 .wk-shortcuts label { color: var(--accent-color); background: var(--accent-soft); padding: 6px 8px; }
 .weekly-trends .ledger-expand { margin-top: 6px; border: none; background: transparent; padding: 0 4px; }
 .weekly-trends .ledger-expand summary { padding: 5px 0; font-size: 12px; color: var(--muted-text); }
+@media (max-width: 520px) {
+  .wk-plot .svg-txt { font-size: 15px; }
+}
 @media (max-width: 374px) {
   .wk-tab { padding-inline: 6px; }
   .wk-price { gap: 2px; }
@@ -133,9 +137,9 @@ for (const view of document.querySelectorAll('.wk-window')) {
 
 
 # Coordinates are shared by paths, CSS selections and pointer hit testing.
-WIDTH, HEIGHT = 320, 152
-LEFT, RIGHT = 8, 248
-TOP, BOTTOM = 14, 120
+WIDTH, HEIGHT = 560, 184
+LEFT, RIGHT = 14, 478
+TOP, BOTTOM = 18, 150
 
 
 def _axis(value, span):
@@ -158,15 +162,15 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
     parts = [f'<g class="wk-{mode}">']
     ticks = [hi, (hi + lo) / 2, lo]
     if drawer == 3 and lo <= 0 <= hi:
-        ticks = [v for v in ticks if abs(y(v) - y(0)) > 12] + [0]
+        ticks = [v for v in ticks if abs(y(v) - y(0)) > 14] + [0]
     for value in ticks:
         zero = drawer == 3 and value == 0
         stroke = 'stroke="var(--muted-text)" stroke-dasharray="4 4"' if zero else 'stroke="var(--line)"'
         parts.append(f'<path d="M{LEFT} {y(value):.2f}H{RIGHT}" {stroke}/>'
-                     f'<text x="318" y="{y(value)+4:.2f}" class="svg-txt" text-anchor="end">{_axis(value, span)}</text>')
+                     f'<text x="554" y="{y(value)+4:.2f}" class="svg-txt" text-anchor="end">{_axis(value, span)}</text>')
 
-    # Each break starts a new path and a new fill. Never interpolate a weekly
-    # return across two observations using different coverage or old quotes.
+    # Comparable runs use solid strokes; scope or quote transitions bridge with
+    # a soft dashed connector instead of splitting the chart into fragments.
     starts = [0] + [i for i in range(1, len(pts)) if cuts[i]] + [len(pts)]
     markers = [[] for _ in pts]
     for j, ((key, _, color), values) in enumerate(zip(series, data)):
@@ -177,25 +181,43 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
         if not j:
             grad = f'{uid}-{mode}'
             parts.append(f'<defs><linearGradient id="{grad}" x2="0" y2="1">'
-                         f'<stop stop-color="{color}" stop-opacity=".20"/>'
+                         f'<stop stop-color="{color}" stop-opacity=".18"/>'
                          f'<stop offset="1" stop-color="{color}" stop-opacity=".01"/></linearGradient></defs>')
+            run = []
+            for i, cy in enumerate(ys):
+                if cy is not None:
+                    run.append((xs[i], cy))
+                if (cy is None or i == len(ys) - 1) and len(run) >= 2:
+                    area_path = "M" + " L".join(f"{px:.2f},{py:.2f}" for px, py in run)
+                    parts.append(f'<path d="{area_path} V{BOTTOM+4} H{run[0][0]:.2f}Z" fill="url(#{grad})"/>')
+                if cy is None:
+                    run = []
         for a, b in zip(starts, starts[1:]):
             if b - a < 2 or None in ys[a:b]:
                 continue
             path = "M" + " L".join(f"{xs[i]:.2f},{ys[i]:.2f}" for i in range(a, b))
-            if not j:
-                parts.append(f'<path d="{path} V{BOTTOM+5} H{xs[a]:.2f}Z" fill="url(#{grad})"/>')
             dash = ' stroke-dasharray="4 4"' if j and key in {"stocksCny", "stocksPnlCny"} else ""
             parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-linejoin="round" '
                          f'stroke-width="{1.8 if j else 2.4}"{dash}/>')
+        for i in range(1, len(pts)):
+            if cuts[i] and ys[i - 1] is not None and ys[i] is not None:
+                t_stroke = "var(--warn)" if not j else color
+                t_opacity = ".88" if not j else ".5"
+                parts.append(
+                    f'<line x1="{xs[i-1]:.2f}" y1="{ys[i-1]:.2f}" x2="{xs[i]:.2f}" y2="{ys[i]:.2f}" '
+                    f'stroke="{t_stroke}" stroke-dasharray="4 3" stroke-width="{1.5 if j else 2.0}" opacity="{t_opacity}"/>'
+                )
         for i, (x, cy) in enumerate(zip(xs, ys)):
             if cy is None:
                 continue
             anomaly = drawer == 1 and pts[i].get("anomaly") and (mode == "solo" or key == "financialCny")
+            is_cut = bool(i and cuts[i])
             if anomaly:
-                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="7" fill="none" stroke="#ef4444" stroke-width="1.4"/>')
-            if len(pts) <= 16 or anomaly or i in starts or i+1 in starts:
-                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="3" fill="{color}" stroke="var(--surface)"/>')
+                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="7.5" fill="none" stroke="#ef4444" stroke-width="1.5"/>')
+            if is_cut and not j:
+                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="4.2" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>')
+            elif len(pts) <= 16 or anomaly:
+                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="3.2" fill="{color}" stroke="var(--surface)" stroke-width="1.4"/>')
     return "".join(parts) + "</g>", markers
 
 
@@ -211,14 +233,11 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
             continue
         layer, markers[mode] = _layer(pts, xs, lines, cuts, drawer=drawer, mode=mode, uid=uid)
         parts.append(layer)
-    for x, cut, point in zip(xs, cuts, pts):
-        if cut and point[series[0][0]] is not None:
-            parts.append(f'<path d="M{x:.2f} 5V126" stroke="var(--warn)" stroke-dasharray="3 4" opacity=".85"/>')
     for i in sorted({0, (n - 1) // 2, n - 1}):
         anchor = "middle" if n == 1 else "start" if i == 0 else "end" if i == n-1 else "middle"
         day = pts[i]["date"]
         tick = day[:7] if n > 52 else day[5:]
-        parts.append(f'<text x="{xs[i]:.2f}" y="144" class="svg-txt" text-anchor="{anchor}">'
+        parts.append(f'<text x="{xs[i]:.2f}" y="174" class="svg-txt" text-anchor="{anchor}">'
                      f'{escape(tick.replace("-", "/"))}</text>')
     parts.append('</svg>')
     for i, (point, x) in enumerate(zip(pts, xs)):
@@ -243,7 +262,7 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
                      f'{head}</div><div class="wk-info">{info}</div></div>')
     hints = ["纵轴随区间缩放"]
     if any(cuts[1:]):
-        hints.append("橙线标记口径或报价变化")
+        hints.append("虚线与橙圈标记口径或报价变化")
     elif cuts[0]:
         hints.append(f'{escape(pts[0]["date"][5:])} 起按新口径统计')
     if drawer == 1 and any(p.get("anomaly") for p in pts):
@@ -267,7 +286,9 @@ def chart(pts, series, title, drawer, cuts, render_reading, *, history=False):
     """Focus on the latest comparable run, keeping all recorded values accessible."""
     last_break = max((i for i, cut in enumerate(cuts) if cut), default=0)
     start = max(last_break, len(pts)-12)
-    ranges = {start: f"近期 {len(pts)-start} 周"}
+    ranges = {}
+    if len(pts) - start >= 2 and start > 0:
+        ranges[start] = f"近期 {len(pts)-start} 周"
     if len(pts) > 12:
         ranges.setdefault(len(pts)-12, "近 12 周")
     ranges.setdefault(0, f"全部 {len(pts)} 周")
