@@ -3134,7 +3134,7 @@ def _stock_history(history):
             delta = "本周数据不足"
         else:
             delta = "本段起点"
-        head = f'<div class="wk-price"><strong>{amount}</strong><span>{delta}</span></div>'
+        head = f'<div class="wk-price"><strong>{amount}</strong><span>{delta}</span></div><div class="wk-legend"><span>股票与 ETF 累计损益 · {_escape(point["date"])}</span></div>'
         notes = point["changes"] + point["warnings"]
         if point["changes"]:
             notes.append("持仓范围变化，暂停比较本周涨跌")
@@ -3195,8 +3195,8 @@ def _weekly_trend(pts, drawer):
     def reading(point):
         amount = _money(point[series[0][0]], 2, signed=pnl)
         head = (f'<div class="wk-price"><strong>{amount}</strong><span>{delta(point)}</span></div>'
-                f'<div class="wk-legend"><span class="wk-solo">{series[0][1]}</span>'
-                f'<div class="wk-multi">{legend}</div></div>')
+                f'<div class="wk-legend"><span class="wk-solo">{series[0][1]} · {_escape(point["date"])}</span>'
+                f'<div class="wk-multi">{legend}<span>· {_escape(point["date"])}</span></div></div>')
         facts = point.get("insight", {})
         note = _week_context(point, drawer)
         explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""

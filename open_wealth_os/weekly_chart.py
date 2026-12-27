@@ -15,11 +15,11 @@ CSS = """
 .wk-history > summary { cursor: pointer; color: var(--accent-color); font-size: 13px; padding: 6px 0 9px; }
 .wk-history > p { font-size: 12px; line-height: 1.6; color: var(--muted-text); margin: 0 0 10px; }
 .wk-history > p.wk-warning { color: var(--warn); }
-.wk-title, .wk-step, .wk-price, .wk-line, .wk-tools, .wk-legend, .wk-shortcuts {
+.wk-title, .wk-price, .wk-line, .wk-tools, .wk-legend, .wk-shortcuts {
   display: flex; align-items: center; justify-content: space-between; gap: 4px 8px;
 }
 .wk-title { font-size: 13px; margin-bottom: 8px; }
-.wk-title small, .wk-caption, .wk-step, .wk-price span, .wk-legend, .wk-info, .wk-shortcuts {
+.wk-title small, .wk-caption, .wk-price span, .wk-legend, .wk-info, .wk-shortcuts {
   font-size: 12px; color: var(--muted-text);
 }
 .wk-card label {
@@ -44,14 +44,8 @@ CSS = """
 .wk-range:checked + label + .wk-window {
   display: grid; grid-template-columns: minmax(0, 1fr); order: 2; width: 100%;
 }
-.wk-head { grid-area: 1 / 1; }
-.wk-step { justify-content: center; gap: 12px; }
-.wk-step label, .wk-step span {
-  min-width: 42px; text-align: center; font-size: 19px; line-height: 36px; color: var(--accent-color);
-}
-.wk-step span { color: var(--muted-text); opacity: .35; }
-.wk-step time { color: var(--text); font-size: 13px; font-weight: 550; }
-.wk-price { flex-wrap: wrap; align-items: baseline; margin-bottom: 6px; }
+.wk-head { grid-area: 1 / 1; margin-top: 8px; }
+.wk-price { flex-wrap: wrap; align-items: baseline; margin-bottom: 4px; }
 .wk-price strong { font-size: clamp(18px, 5.3vw, 22px); letter-spacing: -.035em; }
 .wk-price b { font-weight: 600; }
 .wk-legend { flex-wrap: wrap; justify-content: start; font-size: 11.5px; min-height: 22px; }
@@ -254,11 +248,8 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
                      f'<div class="wk-guide" style="--x:{x/WIDTH:.5%}">')
         for mode in markers:
             parts.append(f'<span class="wk-{mode}">{"".join(markers[mode][i])}</span>')
-        back = f'<label for="{uid}-{i-1}" aria-label="上一周">‹</label>' if i else '<span>‹</span>'
-        forward = f'<label for="{uid}-{i+1}" aria-label="下一周">›</label>' if i < n-1 else '<span>›</span>'
         head, info = render_reading(point)
         parts.append('</div><div class="wk-head">'
-                     f'<div class="wk-step">{back}<time>{day}</time>{forward}</div>'
                      f'{head}</div><div class="wk-info">{info}</div></div>')
     hints = ["纵轴随区间缩放"]
     if any(cuts[1:]):
