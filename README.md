@@ -27,18 +27,15 @@ export PATH="$HOME/.local/bin:$PATH"
 > # 用浏览器打开 ~/WealthDemo/reports/dashboard.html
 > ```
 
-### 2. 直接在你的 AI Agent 对话框里说：
+### 2. 直接在你的 AI Agent 对话框里开始（先看判断，再按需补全）
 
-> **“帮我初始化 Open WealthOS 个人财务系统，按上手引导一步步带我配好。”**
+不用先填问卷、不用先列全家账户或配远端同步。直接把手里的一份材料发给 Agent（或说一句最近拿不准的财务决定）：
+- **一段带费用的成交明细 / 券商结单** → 先算清总税费构成、小额订单占比与汇率折算影响；
+- **两个及以上不同平台的持仓截图** → 先看跨账户合并后的真实排名变化与重复敞口；
+- **一笔交易 + 一句买卖理由** → 直接核对当时判断与实际动作之间的矛盾；
+- **一页基金/理财持仓截图** → 核对可比口径回本幅度与主题命名底层待核线索。
 
-Agent 会自动加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-os/SKILL.md)，通过 **6 步带 Checkbox 的对话蓝图**带你完成全流程（随时可中断，下次自动续传）：
-
-- `[ ] 1. 盘点使用方式与数据存放`（单人/家庭、启用模块、选纯本机 / 私有 Git / 个人飞书）
-- `[ ] 2. 动态登记你的账户`（券商、基金平台、银行卡、钱包、房产/房贷，任意自定义）
-- `[ ] 3. 冷启动资产录入`（支持**截图、10 秒滚动录屏、CSV/PDF 账单或口述**，统一经 Staging 算术勾稽核对后原子入账）
-- `[ ] 4. 点亮首版全景看板 & 首份六维体检`（10 分钟内立刻看到真实资产分布与风险提示）
-- `[ ] 5. 设置对比宽基与风控偏好`（自选 SPY / QQQ / 沪深 300 / 恒指 / 恒生科技 / VT，单票集中度与安全垫阈值）
-- `[ ] 6. 定制巡检提醒 & 生成跨 Agent 接入卡`（按你自己的监控目标开启日/周/月/年巡检，并拿到手机豆包等第二 Agent 的接入卡片）
+Agent 会加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-os/SKILL.md) 及按需参考手册（`landing-blueprint` / `diagnostic-playbook` / `decision-review` / `redteam-audit-guardrails`），默认在 `~/WealthData` 静默落暂存草稿（确认后才入账；要求不写盘可走 `fin insight --stdin --ephemeral`），随你逐步补全材料再按需开启看板、私有 Git/飞书同步与定时巡检。
 
 ---
 
@@ -102,10 +99,13 @@ fin onboard status                          # 查看 6 步 Checkbox 进度与 Ti
 fin onboard complete profile_and_sync       # 核验并确认已完成步骤（未达标自动阻断）
 fin onboard skip preferences                # 跳过可选步骤（仅后两步支持跳过）
 
-fin stage create --file batch.json          # 暂存 Agent 提取结果并运行算术/重复/跨期校验
-fin stage preview <BATCH_ID>                # 复核暂存批次
-fin stage commit <BATCH_ID> --build         # 原子入账并重算看板
+fin stage create --file batch.json          # 暂存提取结果、运行带范围枚举核验并返回首条 feedback 洞察
+fin stage preview <BATCH_ID>                # 复核暂存批次及隔离预览洞察
+fin stage commit <BATCH_ID> --build         # 原子入账、返回增量 delta/撤回提醒并重算看板
 fin stage undo <BATCH_ID>                   # 原子回滚该批次
+fin insight                                 # 对当前工作区输出确定性事实与待核线索
+fin insight --batch <BATCH_ID>              # 对暂存批次（含期初前历史成交）做隔离分析
+fin insight --stdin --ephemeral             # 零写盘无痕试算，无需先初始化工作区
 
 fin refresh-market && fin build             # 刷新行情并生成静态 HTML 看板
 fin market-health                           # 离线查宽基报价日期、核对结果和异常原因

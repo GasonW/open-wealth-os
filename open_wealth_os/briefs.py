@@ -85,16 +85,25 @@ def context(store, code, *, full=False, today=None):
     positions = {key: value for key, value in merged_positions(positions).items()
                  if not code or matches(key[1], key[0], code)}
     metrics = ("市场", "代码", "币种", "持股数", "含费均价", "最新价", "报价日期", "当前市值_CNY", "浮动损益_CNY", "累计损益_CNY", "提示")
-    trade_fields = ("trade_date", "account_id", "code", "side", "quantity", "price", "currency")
+    trade_fields = ("trade_date", "account_id", "code", "side", "quantity", "price", "currency", "plan_id", "reason")
     profile = store.config("investor_profile")
     recent = sorted((row for row in related if row["trade_date"] <= through),
                     key=lambda row: (row["trade_date"], row["id"]), reverse=True)[:8]
+    plan_ids = set(cards)
+    def _note_state(row):
+        pid = row.get("plan_id", "")
+        if pid and pid in plan_ids and normalize_plan_status(cards[pid][1].get("status", "")) in {"frozen", "executing", "closed"}:
+            return "pre_frozen"
+        if (row.get("reason") or "").strip():
+            return "recorded_on_trade"
+        return "not_found"
     result = {
         "基准币种": store.settings["base_currency"], "查询标的": code,
         **anchor,
         "持仓字段": metrics,
         "流水持仓": [[row[key] for key in metrics] for row in position_rows(positions, market, through)],
-        "成交字段": trade_fields, "最近成交": [[row[key] for key in trade_fields] for row in recent],
+        "成交字段": (*trade_fields, "note_state"),
+        "最近成交": [[*(row[key] for key in trade_fields), _note_state(row)] for row in recent],
         "决策卡数": len(cards), "决策": [plan_meta(store, entry) for entry in cards],
         "核心原则": profile["principles"], "历史病灶": profile["bias_checks"],
     }

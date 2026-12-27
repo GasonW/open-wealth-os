@@ -116,7 +116,7 @@ def _portfolio_xirr(flows, nav, end, minimum_days=30):
     return xirr([(day, -amount) for day, amount in flows] + [(end, nav)])
 
 
-def _summary(flows, net, nav, end, *, changed=True, estimated=False):
+def _summary(flows, net, nav, end, *, changed=True, estimated=False, flow_coverage="observed"):
     reason = ""
     if not flows or net is None:
         reason = "缺少期初净值、资金流或汇率"
@@ -126,9 +126,18 @@ def _summary(flows, net, nav, end, *, changed=True, estimated=False):
         reason = "期末净值不可算，缺少报价或汇率"
     elif (end - flows[0][0]).days < 30:
         reason = "观测期不足 30 天"
+    unverified_flows = not reason and flow_coverage == "unverified_zero"
+    is_estimated = estimated or unverified_flows
+    if not reason and unverified_flows:
+        status_reason = "未核实期间外部资金流（按零出入金估算）"
+    elif not reason and estimated:
+        status_reason = "期末按账本估值"
+    else:
+        status_reason = reason
     return {
-        "data_status": "insufficient_data" if reason else ("estimated" if estimated else "complete"),
-        "reason": reason or ("期末按账本估值" if estimated else ""),
+        "data_status": "insufficient_data" if reason else ("estimated" if is_estimated else "complete"),
+        "flow_coverage": flow_coverage,
+        "reason": status_reason,
         "cum_net_inflow_cny": _money(net),
         "end_nav_cny": _money(nav),
         "total_pnl_cny": None if reason else _money(_difference(nav, net)),
@@ -272,12 +281,48 @@ def return_attribution(store, trades, actions, flows, snapshots, market, through
         if gain is not None:
             interest += converted(row, row["date"], gain)
 
+    has_foreign = (
+        any(ccy != "CNY" for (_, _, ccy) in merged_positions(positions))
+        or any(r["currency"] != "CNY" for r in trades)
+        or any(r["currency"] != "CNY" for r in flows)
+        or any(r["currency"] != "CNY" for r in openings)
+    )
+    fx_translation = ZERO if not has_foreign else None
+    if has_foreign:
+        fx_sum = ZERO
+        fx_ok = True
+        for row in openings:
+            if row["currency"] == "CNY" or row["kind"] != "account_nav" or not row["opening_value"]:
+                continue
+            r0 = market.fx(row["currency"], row["date"])
+            r1 = market.fx(row["currency"], through.isoformat())
+            if r0 is None or r1 is None:
+                fx_ok = False
+                break
+            fx_sum += decimal(row["opening_value"]) * (r1 - r0)
+        for row in flows:
+            day = row["settle_date"] or row["date"]
+            if day > through.isoformat() or row["currency"] == "CNY" or row["type"] not in CAPITAL_TYPES:
+                continue
+            r0 = market.fx(row["currency"], day)
+            r1 = market.fx(row["currency"], through.isoformat())
+            if r0 is None or r1 is None:
+                fx_ok = False
+                break
+            fx_sum += decimal(row["amount"]) * (r1 - r0)
+        if fx_ok and (any(r["currency"] != "CNY" and r["kind"] == "account_nav" for r in openings)
+                      or any(r["currency"] != "CNY" and r["type"] in CAPITAL_TYPES for r in flows)):
+            fx_translation = fx_sum
+
     buckets = {
         "原币证券价差_CNY": _money(price_pnl), "股息净收入_CNY": _money(dividends),
         "利息与货基收益_CNY": _money(interest), "显性交易税费_CNY": _money(fees),
     }
     total = stock["total_pnl_cny"]
     residual = None if total is None else decimal(total) - sum((decimal(v) for v in buckets.values()), ZERO)
+    unexplained = None if residual is None else (residual if fx_translation is None else residual - fx_translation)
+    buckets["汇率折算影响_CNY"] = _money(fx_translation)
+    buckets["未解释残差_CNY"] = _money(unexplained)
     buckets["汇率与残差影响_CNY"] = _money(residual)
     rates = [r["dietz_return"] for r in years if stock_start and r["year"] >= stock_start.year]
     days = (through - stock_start).days if stock_start else 0
@@ -425,8 +470,14 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
     peak_year, peak_cum_pnl = max(cumulative_pnls, key=lambda item: item[1], default=(None, None))
     if incomplete & stocks or (not stock_flows and stock_nav):
         stock_net = None
+    stock_has_explicit_flows = bool(
+        [r for r in flows if r["type"] in CAPITAL_TYPES]
+        or [r for r in trades if r["side"] in {"TRANSFER_IN", "TRANSFER_OUT"}]
+    )
+    stock_flow_coverage = "unverified_zero" if (stocks & starts.keys() and not stock_has_explicit_flows) else "observed"
     stock = _summary(stock_flows, stock_net, stock_nav, through_day, changed=stock_changed,
-                     estimated=any(not current[a].uses_snapshot and current[a].effective_nav_cny for a in stocks))
+                     estimated=any(not current[a].uses_snapshot and current[a].effective_nav_cny for a in stocks),
+                     flow_coverage=stock_flow_coverage)
     stock.update({
         "prev_year_end_xirr": years[-2]["cum_xirr"] if len(years) >= 2 else None,
         "peak_year_pnl": _money(max(annual_pnls, default=None)),
@@ -439,8 +490,14 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
     fund_nav = (sum((v.effective_nav_cny for v in fund_values), ZERO) if fund_values
                 and all(v.effective_nav_cny is not None for v in fund_values) else None)
     fund_net = sum((amount for _, amount in fund_flows), ZERO) if fund_flows and not missing_fund_fx and not incomplete & funds else None
+    fund_has_explicit_flows = bool(
+        [r for r in store.read("fund_cashflows") if r["account_id"] in funds and starts.get(r["account_id"], "") < r["date"] <= through]
+        or other_flows
+    )
+    fund_flow_coverage = "unverified_zero" if (funds & starts.keys() and not fund_has_explicit_flows) else "observed"
     fund = _summary(fund_flows, fund_net, fund_nav, through_day, changed=fund_changed,
-                    estimated=any(not v.uses_snapshot for v in fund_values))
+                    estimated=any(not v.uses_snapshot for v in fund_values),
+                    flow_coverage=fund_flow_coverage)
     fund.update(snapshot_date=max((v.verified_snapshot_date for v in fund_values if v.verified_snapshot_date), default=None),
                 missing_fx=sorted(missing_fund_fx.union(*(v.missing_fx for v in fund_values))))
     if any(v.snapshot_stale for v in fund_values):
@@ -450,9 +507,15 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
     if fund_present:
         combined_net = stock_net + fund_net if stock_net is not None and fund_net is not None else None
         combined_nav = stock_nav + fund_nav if stock_nav is not None and fund_nav is not None else None
+    combined_flow_coverage = (
+        "unverified_zero"
+        if (stock_flow_coverage == "unverified_zero" or (fund_present and fund_flow_coverage == "unverified_zero"))
+        else "observed"
+    )
     combined = _summary(sorted(stock_flows + fund_flows), combined_net, combined_nav, through_day,
                         changed=stock_changed or fund_changed,
-                        estimated=any(x["data_status"] == "estimated" for x in (stock, fund)))
+                        estimated=any(x["data_status"] == "estimated" for x in (stock, fund)),
+                        flow_coverage=combined_flow_coverage)
     stock_start = min((day for day, _ in stock_flows + stock_missing), default=None)
     result = {
         "through": through, "years": years, "data_status": combined["data_status"], "reason": combined["reason"],

@@ -1,171 +1,77 @@
-# Open WealthOS · 对话式 Landing 引导蓝图（Checkbox 状态机）
+# Open WealthOS · 冷启动与阶段性反馈蓝图
 
-本蓝图用于带领一位从未接触过 Open WealthOS 的朋友，在 **10–15 分钟内**通过自然对话把系统按他自己的账户跑起来。
-
-## 核心引导心法
-
-1. **每次推进都亮出清晰的 Checkbox 进度条**，让用户随时知道“现在走到哪一步、还剩几步、随时可以停下来改天继续”（状态持久化在 `state/onboarding.json`，断线重连零丢失）。
-2. **先追求 10 分钟内“点亮首版看板”获得正反馈**，不要在第一次聊天就逼用户找齐过去 5 年的历史交割单！
-3. **一次只问 1–2 个轻松的问题**，给足选项和默认值，绝不扔出一张 20 题的问卷表单。
-4. **所有状态由 `fin onboard status` 实事求是核验**，绝不假打勾。
+本蓝图取代传统“先填 6 步问卷再看报表”的建账流程。目标是在用户最小投入下，尽快交付一条**单一券商或理财 App 无法提供的可复核判断**，由真实价值自然带动后续补录与长期使用。
 
 ---
 
-## 开场白（尚未初始化工作区时）
+## 一、空手开场（用户尚未发材料）
 
-如果 `fin workspace current` 报错或未初始化，先用亲切、无术语的口吻开场：
+**不要默认推送固定的模拟案例，也不要先问家庭成员、设备、Git/飞书同步或全量账户清单。**
+按用户已透露的意图，用 2–3 句话说明“交什么 → 先帮你查什么 → 暂时不用准备什么”：
 
-> 欢迎来到 **Open WealthOS**！我会用 **6 个轻松的小步骤**，帮你把属于你自己的个人/家庭财务与投资看板搭起来——所有数据都只存在你掌控的私有空间里，随时可以暂停，下次接着聊。
->
-> 我们先做第一件事：给你的账本建一个独立的私有目录（默认放在 `~/WealthData`，你也可以指定其他路径）。你想先直接建自己的正式账本，还是先建一个带演示数据的样本看看效果？
+- **未说明具体目标时**：
+  > 你可以直接发手边的一页持仓/账单，或者说一句最近拿不准的财务决定。我会先找出这份材料里最可能影响判断的一点，并明确说明还有哪些结论当前无法确定。暂时不用列全部账户，也不用配置同步。
+- **用户关心交易成本 / 股票历史**：
+  > 发一段带成交额和费用的交易明细或结单就够，我会先算清总费用构成、哪类订单承担了主要成本，以及是否值得查最低收费机制。没有完整历史也能做。
+- **用户主要买基金 / 理财**：
+  > 发一页带产品名称或代码的持仓就够。我会先核对是否存在跨平台重复持仓、成本回本幅度，以及产品名称与底层敞口是否需要核查。
+- **用户关心现金周转 / 负债**：
+  > 说一下接下来必须付款的日期、金额和目前可动用余额，就能先核对到期现金缺口。其他资产以后再补。
 
-用户确认后执行：
-```bash
-fin init ~/WealthData --set-default
-# 若想先看演示效果：fin init ~/WealthDemo --demo
-```
-
----
-
-## 6 步 Checkbox 引导详案
-
-每轮对话开头可用简洁清单呈现当前进度（与 `fin onboard status` 同步）：
-```text
-📋 Open WealthOS 上手进度（已完成 X/6）
-- [x] 1. 盘点使用方式与数据存放
-- [ ] 2. 列出你的账户清单
-- [ ] 3. 冷启动录入当前资产（截图/录屏/账单/口述都行）
-- [ ] 4. 点亮首版看板 + 首份六维账户体检
-- [ ] 5. 设置对比宽基与风险偏好（可跳过）
-- [ ] 6. 定制巡检提醒 & 生成跨 Agent 接入卡（可跳过）
-```
+仅当用户主动问“能先看个例子吗 / 给我看下会产出什么”时，再给一条明确标注为 `[模拟示例]`、贴合其场景的 2 句话结果（或按需提供 `fin init ~/WealthDemo --demo`）。
 
 ---
 
-### Step 1 · 使用场景与跨 Agent 持久化盘点 (`profile_and_sync`)
+## 二、最小投入与当轮交付边界
 
-**要问清的 3 个轻量问题（合并为一次自然提问）：**
-1. **管理范围**：这是只管你**一个人**的资产，还是**家庭多人**（比如和伴侣一起看）？平时除了「看净资产和投资诊断」，还想顺便开启「日常记账」或「家庭保单提醒」吗？
-2. **常用设备与 Agent**：你平时主要在**电脑**上用，还是经常在**手机上用豆包等云端 Agent** 随时记一笔/问一问？
-3. **看报表习惯**：平时习惯直接用浏览器看 HTML 看板，还是习惯在 **飞书** 或 **Obsidian** 里随时打开看？
+单一账户截图复述持仓没有增量价值。能打出有效判断的最小单元是 **「一项事实 + 一个有效对照」**：
 
-**智能持久化后端推荐树：**
-- **仅在自己这一台电脑用，最看重极致离线隐私** → 推荐 **`local`（纯本机模式）**（若用 Obsidian 可选绑定）。
-- **电脑 + 手机豆包 / 多台设备或多个 AI Agent 协同读写** → 强烈推荐 **`git`（私有 GitHub/Gitee 仓库做真源）**；如果不用 Obsidian 且喜欢手机随时看表，**叠加开启 `feishu_mirror`（飞书多维表格 + 云盘 HTML 在线看板）**！
-- **基本纯手机豆包使用、不想折腾 Git，且日常重度用飞书** → 推荐 **`feishu`（个人飞书空间主后端，通过官方 `lark-cli` 登录免自建应用）**。
-  - ⚠️ **必说安全提醒**：务必建在**个人飞书免费空间**，千万别放公司飞书组织空间（防企业审计与离职失权）；免费版单表上限 2,000 行，我们只同步轻量核心业务表，达到 1,500 行会自动预警。
-
-**落地命令：**
-```bash
-# 1. 若有其他家庭成员
-fin member add <member_id> --name "<称呼>" --role <partner|child|parent|other> [--insured]
-# 2. 写入启用模块与后端偏好
-fin config set-modules networth portfolio [expenses] [insurance]
-fin config set-profile --storage-backend <local|git|feishu> [--view-adapters feishu_mirror]
-# 3a. 若选 Git：引导用户新建一个私有空仓后执行
-fin remote init-git --url "<PRIVATE_REPO_URL>" --branch main
-# 3b. 若选飞书：引导安装并登录 lark-cli 后绑定个人空间
-#     npm install -g @larksuite/cli@latest && lark-cli auth login --recommend
-fin feishu bind --mode <mirror|primary> --base-url "<BASE_URL>" --folder-token "<FOLDER_TOKEN>" --space-type personal
-# 4. 核验通过 Step 1
-fin onboard complete profile_and_sync
-```
+| 用户发来的材料 | 当轮可直接交付什么 | 必须明确暂停的结论 |
+| :--- | :--- | :--- |
+| **一段带费用的成交明细 / 结单** | 已知总税费、小单 vs 常规订单的成交额与费用占比、缺失费用覆盖率、同一委托号拆单提示（即便早于期初也可在隔离历史视图分析） | 终身总费、缺费表时的可节省金额、缺完整资金流时的真实年化 |
+| **两个及以上账户的持仓截图** | 跨账户合并后的真实排名变化与重复敞口（例如单一账户均排第二、合并后升至第一），绑定已纳入账户分母 | 未接入账户、全家庭单票超限结论 |
+| **一笔交易 + 一句买卖理由** | 核对原话能解释哪个动作、解释不了哪个动作（见 `references/decision-review.md`） | 历史胜率、性格或情绪诊断 |
+| **仅一张持仓 / 基金截图** | **绝不念持仓。** 核对可见范围后，抓最可能影响判断的一点：口径一致的深套回本幅度、商品/资源主题命名待核线索，或只问 1 句核心仓位/加仓依据 | 完整家庭配比、历史收益、未提供的买入动机 |
+| **含首尾净值与外部流量的期间结单** | 区分余额变动中多少来自新增本金、多少来自投资损益；外币账户拆出原币损益与本金汇率折算影响 | 缺外部资金流核实时的“完整年化”、未实现的“实际换汇亏损” |
+| **负债计划 + 可动用资金** | 按到期日与到账/锁定期核对最早缺口日期与金额 | 信息不全时的全家庭绝对安全结论 |
 
 ---
 
-### Step 2 · 动态账户盘点 (`accounts`)
+## 三、首轮落盘策略与跨轮合并
 
-**引导话术：**
-> 接下来我们快速盘一下你的账户，不用记金额，先报名字就行～
-> 你大概有哪些地方放着钱或投资？比如：
-> - **股票/券商**：像富途、盈透 IBKR、老虎、长桥、华泰/中信/东方财富 A 股等
-> - **场外基金/理财**：像支付宝/蚂蚁财富、天天基金、且慢、雪球基金、银行理财/积存金
-> - **现金与银行卡**：常用储蓄卡、微信/支付宝零钱
-> - **房产或负债（可选）**：如果有房贷、消费贷想一起算家庭净资产也可以加上
-
-用户口述完后，一次性帮他注册所有账户（注意区分 `kind`、`owner`、`currencies` 与 `accounting_mode`）：
-```bash
-fin account add <id> --name "<名称>" --owner <member_id> --kind <brokerage|fund_platform|wealth|bank|wallet|property|liability> --currencies <CNY,USD,HKD> --aliases "<口语简称>"
-fin onboard complete accounts
-```
-> 提示：同一券商如果夫妻各有账户，直接建两个独立账户 ID（如 `futu_self`、`futu_partner`），系统天然隔离绝不串账。
-
----
-
-### Step 3 · 冷启动资产录入 (`initial_assets`) — 多模态「有什么发什么」
-
-**引导话术：**
-> 太好了，账户架子已经搭好！现在开始填真实数字，**完全不用手工抄表，也先不用翻几年前的历史账单**，你手头有什么直接丢给我就行：
-> - 📱 **持仓很多一屏截不完**：直接打开券商/基金 App，**缓慢往下滑录一段 10 秒手机录屏**发给我，我会抽帧去重提取！
-> - 🖼️ **资产总览 / 银行余额 / 基金持仓页**：直接发**截图**；
-> - 📄 **有现成的券商月结单 PDF / 交割单 CSV / 导出表格**：直接把文件发给我（有历史出入金就能直接解锁 XIRR 和宽基对比！）；
-> - 💬 **手头暂时不方便截的卡**：直接**口述大概余额**，我会标成「口述待核」先算进总盘子，以后有空再核销。
-
-**Agent 提取与 Staging 铁律：**
-1. 把识别到的资产组装为标准 Staging JSON：
-   - **存量证券持仓与期初现金**：优先写入 **`opening_balances`**（保留 `date`、`quantity`、可选 `unit_cost`/`total_cost`、以及建账日 `opening_value`；成本看不清就留空，绝不填 0！）；
-   - **银行卡/零钱余额、房产/房贷**：写入 **`asset_snapshots`**（按真实证据标 `verified_screenshot` 或 `provisional_manual`）；
-   - **场外基金、理财、积存金**：写入 **`wealth_holdings`**（有份额/克数和代码用 `unit_quote`，纯余额理财用 `manual_value`）；
-   - **同时附上 `expected_account_totals`**（截图上看到的账户总资产数字），让引擎做确定性算术核验！
-2. 创建并预览暂存批次：
-   ```bash
-   fin stage create <<'EOF'
-   { ... }
-   EOF
-   ```
-3. **把预览表清晰展示给用户确认**：列出账户、明细笔数、合计金额、以及引擎报出的任何 `ARITHMETIC_MISMATCH`（单位/漏行偏差）、`DUPLICATE_SUSPECT` 或 `PRE_OPENING_OVERLAP` 告警。
-4. 用户说“没问题/确认”后原子入账（如果录错了随时可 `fin stage undo <batch_id>` 一键回滚）：
-   ```bash
-   fin stage commit <batch_id> --build
-   fin onboard complete initial_assets
-   ```
+1. **默认静默本机初始化 + 暂存预览（未确认不写正式账本）**：
+   - 用户首次发来真实材料且尚未初始化工作区时，静默执行：
+     ```bash
+     fin init ~/WealthData --set-default
+     ```
+   - 根据材料特征登记所需账户（例如识别到券商或基金平台，先只建当前这一两个账户），将提取结果写入 `fin stage create`（**注意：首张持仓截图一律写入 `asset_snapshots` 的 `holding` / `account_net`，不强占 `opening_balances` 坑，避免后续补导历史结单触发期初重叠**）。
+   - 在回复中简短告知：“暂存草稿保存在本机 `~/WealthData`（尚未写入正式账本，确认后才入账，随时可撤回）。”
+2. **用户明确要求不落盘 / 仅临时试算**：
+   - 严禁调用 `fin init` 或创建目录，直接运行零写盘模式：
+     ```bash
+     fin insight --stdin --ephemeral <<'EOF'
+     { ... }
+     EOF
+     ```
+   - 同时如实说明：无痕试算关闭后不自动保留，如后续要合并第二份材料需一起提供或允许暂存。
+3. **核平状态严格按枚举口径汇报**：
+   - 检查 `stage create` 返回的 `check_summary.status`：
+     - `matched`：同估值日明细与独立总额完全一致；
+     - `within_tolerance`：在容差（0.01）内吻合，不称“分毫不差”；
+     - `not_checked` / `total_only` / `partial`：明确说明缺少独立总额校验或仅校验了部分账户；
+     - `incompatible_scope` / `mismatch`：阻断提交，优先指出哪几行跨日期或差额多少，且仅对不依赖争议行的独立事实（如已核实成交费用）给出预览洞察。
 
 ---
 
-### Step 4 · 点亮首版全景看板 & 首份六维体检 (`first_dashboard`)
+## 四、三轮交互节奏（防盘问疲劳与“第二轮陷阱”）
 
-执行行情刷新、看板编译与首次体检：
-```bash
-fin refresh-market
-fin build
-fin check
-fin diagnose
-fin onboard complete first_dashboard
-```
-（若开启了飞书镜像/主后端，顺手执行 `fin feishu push` 上传在线 HTML 看板！）
-
-**交付话术要点：**
-- 第一时间给出看板路径（`reports/dashboard.html` 或飞书在线看板提示），让用户马上看到视觉正反馈；
-- 用 3–5 句通俗人话讲清楚 `fin diagnose` 的**首份体检发现**（例如：当前净资产、大类分布、有没有隐性单票集中度偏高、现金安全垫够不够）；
-- 清晰说明当前处于 **`Tier 1/2/3/4`** 哪一层，以及“接下来只要多补哪一项（比如历史出入金流水）就能解锁 XIRR 和宽基超额对比”。
-
----
-
-### Step 5 · 投资基准与风险偏好 (`preferences`，可跳过)
-
-**引导话术：**
-> 看板已经跑起来了！接下来可以花 1 分钟定一下你的“体检标尺”（以后随时能改，也可以先跳过）：
-> 1. **你想拿自己的投资收益跟哪几个宽基比？** 默认是标普 500 (`SPY`)、纳指 100 (`QQQ`)、沪深 300 (`CSI300`)，还可以加全球股票 (`VT`)、恒生指数 (`HSI`)、恒生科技 (`HSTECH`)；
-> 2. **风控红线**：单只股票占金融资产超过多少希望我提醒你（默认 `25%`）？家里想留几个月应急现金安全垫（默认 `6` 个月）？
-> 3. **（可选）** 你有没有想设定的目标大类资产配比（比如现金/宽基/个股比例），或者需要防跟自己所在行业/雇主高度同源的资产？
-
-**落地命令：**
-```bash
-fin config set-benchmarks <SPY QQQ CSI300 ...>
-fin config set-profile --single-stock-max-pct <25> --target-cash-buffer-months <6> [--target-allocation '{...}'] [--employer "<行业或公司>" --correlation-guard "<说明>"]
-fin onboard complete preferences
-# 或用户说先用默认/跳过：fin onboard skip preferences
-```
-
----
-
-### Step 6 · 巡检机制定制 & 跨 Agent 接入收口 (`patrol_and_connect`，可跳过)
-
-1. 引导用户设定自己的监控目标与巡检周期（详细访谈见 [references/patrol-interview.md](patrol-interview.md)）；
-2. 根据 Step 1 选定的后端，调用 `fin connect-card --target <doubao|claude|codex|t3|generic>` 生成 **「第二 Agent 接入卡」**（详细模板见 [references/connect-cards.md](references/connect-cards.md)）；
-3. 核验完成并庆祝上线：
-   ```bash
-   fin onboard complete patrol_and_connect --patrol <weekly|monthly|daily|annual|off> --connect-via <doubao|claude|codex|t3|generic>
-   fin onboard status
-   ```
-   （如开启了私有 Git 同步，执行一次 `fin remote push` 把初始化状态安全落库！）
+1. **第一轮（当轮出洞察，确认占满请求额度）**：
+   - 优先消化用户明确问题；若无明确问题，直接交付 `feedback.primary`（1 条确定性事实 + 关联待核线索）与口径边界。
+   - **单请求铁律**：需要确认入账时，本轮唯一请求只能是“确认以上数字无误后落盘”，**严禁**同屏顺带要求“顺便说说为什么买它”或“再发一张支付宝截图”。
+2. **第二轮（先结清旧问题，再把主动权还给用户）**：
+   - **用户回复“确认”**：执行 `fin stage commit <ID> --build`，给出简短落盘回执与 `feedback.delta`（若 `retracts` 非空，第一句优先更正/撤回失效旧结论），若有看板附上 `reports/dashboard.html` 路径。**严禁借机开启户口盘问**，允许对话在此自然结束。
+   - **用户补发第二份材料或回答上一轮问题**：第一句先说明新证据确认、修正还是推翻了上一轮判断；若仅是继续追加材料而非明确确认旧批次，不得把“又发了一张图”当作同意提交旧批次。
+   - **用户说“没记过 / 记不清 / 先不用”**：立即关闭该分支，不再反复追问。
+3. **第三轮及以后（按需扩展基建）**：
+   - 只有当用户稳定积累多个账户、主动询问“怎么在手机/飞书上看”或“能不能定期提醒我”时，再引入偏好配置（`fin config set-benchmarks` / `set-profile`）、跨端同步（`references/connect-cards.md`）与巡检定制（`references/patrol-interview.md`）。
+   - 后台 6 步 `fin onboard status` 仅作为主动配置与故障恢复时的进度工具，不再阻断日常分析。

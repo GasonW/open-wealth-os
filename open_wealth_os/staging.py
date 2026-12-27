@@ -122,42 +122,93 @@ def keys(name, row):
 
 def cross_check(store, totals, records, issues):
     details, navs = defaultdict(list), defaultdict(list)
+    detail_dates, nav_dates = defaultdict(set), defaultdict(set)
+    all_keys = set()
     for name, rows in records.items():
         if name not in {"opening_balances", "asset_snapshots", "wealth_holdings"}:
             continue
         for r in rows:
             key = r["account_id"], r["currency"]
+            all_keys.add(key)
             kind = r.get("kind", r.get("type"))
+            day = r.get("date", r.get("as_of", ""))
             value = r.get("opening_value", r.get("amount", r.get("value_amount")))
-            target = navs if kind in {"account_net", "account_display", "account_nav"} else details
-            target[key].append(decimal(value) if value else None)
+            if kind in {"account_net", "account_display", "account_nav"}:
+                navs[key].append(decimal(value) if value else None)
+                if day:
+                    nav_dates[key].add(day)
+            else:
+                details[key].append(decimal(value) if value else None)
+                if day:
+                    detail_dates[key].add(day)
     checks = []
+    checked_keys = set()
     for i, item in enumerate(totals, 1):
         try:
-            if not isinstance(item, dict) or set(item) != {"account_id", "currency", "total_nav"}:
+            if (not isinstance(item, dict)
+                    or not {"account_id", "currency", "total_nav"} <= set(item)
+                    or set(item) - {"account_id", "currency", "total_nav", "date"}):
                 raise FinanceError("总资产校验字段不完整")
             acct, ccy = str(item["account_id"]), str(item["currency"])
+            expected_date = str(item["date"]).strip() if item.get("date") else ""
+            if expected_date:
+                iso_date(expected_date)
             store.account_currency(acct, ccy)
             expected = decimal(item["total_nav"])
             key = acct, ccy
+            checked_keys.add(key)
+            has_details = bool(details[key])
             values = details[key] or navs[key]
-            actual = sum(values) if values and None not in values else None
+            dates = sorted(detail_dates[key] if has_details else nav_dates[key])
+            incompatible = has_details and (
+                len(detail_dates[key]) > 1 or (expected_date and detail_dates[key] != {expected_date})
+            )
+            actual = None if incompatible else (sum(values) if values and None not in values else None)
             diff = actual - expected if actual is not None else None
+            nav_mismatch = any(v is None or abs(v - expected) > TOLERANCE for v in navs[key])
+            if incompatible:
+                status = "incompatible_scope"
+            elif diff is None or abs(diff) > TOLERANCE or nav_mismatch:
+                status = "mismatch"
+            elif not has_details:
+                status = "total_only"
+            elif diff == 0:
+                status = "matched"
+            else:
+                status = "within_tolerance"
             check = dict(account_id=acct, currency=ccy, expected=str(expected),
                          actual=str(actual) if actual is not None else None,
-                         difference=str(diff) if diff is not None else None)
+                         difference=str(diff) if diff is not None else None,
+                         status=status, dates=dates)
             checks.append(check)
-            if (diff is None or abs(diff) > TOLERANCE or
-                    any(v is None or abs(v - expected) > TOLERANCE for v in navs[key])):
+            if status == "incompatible_scope":
+                issues.append(dict(code="INCOMPATIBLE_SCOPE", **check,
+                                   reason="明细跨越多个估值日或与总额日期不一致，不能直接相加核平"))
+            elif status == "mismatch":
                 issues.append(dict(code="ARITHMETIC_MISMATCH", **check, reason="明细与总额不符或缺少市值"))
         except ValueError as exc:
             issues.append(dict(code="INVALID_FIELD", table="expected_account_totals", row=i, reason=str(exc)))
-    return checks
+    statuses = [c["status"] for c in checks]
+    if not checks:
+        summary_status = "not_checked"
+    elif "mismatch" in statuses:
+        summary_status = "mismatch"
+    elif "incompatible_scope" in statuses:
+        summary_status = "incompatible_scope"
+    elif all_keys - checked_keys:
+        summary_status = "partial"
+    elif all(s == "total_only" for s in statuses):
+        summary_status = "total_only"
+    elif "within_tolerance" in statuses:
+        summary_status = "within_tolerance"
+    else:
+        summary_status = "matched"
+    return checks, dict(status=summary_status, checked=len(checked_keys), total_scopes=len(all_keys))
 
 
 def inspect_batch(store, batch, *, skip_duplicates=False, skip_pre_opening=False):
     payload = batch["payload"]
-    issues, skipped, records = [], [], {}
+    issues, skipped, warnings, records, pre_opening_records = [], [], [], {}, {}
     _, starts = epoch(store, "9999-12-31")
     for name in KEYS:
         if not payload.get(name):
@@ -177,16 +228,32 @@ def inspect_batch(store, batch, *, skip_duplicates=False, skip_pre_opening=False
                 if name in {"trades", "cashflows"} and row.get("trade_date", row.get("date")) <= starts.get(acct, ""):
                     alerts.append(("PRE_OPENING_OVERLAP", skip_pre_opening, f"日期不晚于期初 {starts[acct]}"))
                 if alerts:
+                    codes_only = {code for code, _, _ in alerts}
+                    if codes_only == {"PRE_OPENING_OVERLAP"}:
+                        pre_opening_records.setdefault(name, []).append(row)
                     for code, skip, reason in alerts:
                         (skipped if skip else issues).append(dict(code=code, reason=reason, **location))
                     continue
+                if name == "wealth_holdings" and row["cost_amount"] and row["value_amount"] and row["return_pct"]:
+                    cost_v = decimal(row["cost_amount"])
+                    val_v = decimal(row["value_amount"])
+                    rep_pct = decimal(row["return_pct"])
+                    if cost_v > 0:
+                        implied_pct = (val_v - cost_v) / cost_v * Decimal("100")
+                        if abs(implied_pct - rep_pct) > Decimal("1.0"):
+                            warnings.append(dict(
+                                code="COST_RETURN_MISMATCH", **location,
+                                reason=f"成本与市值推算收益率 {implied_pct:.2f}% 与填报收益率 {rep_pct:.2f}% 口径不一致",
+                            ))
                 seen.update(marks)
                 records.setdefault(name, []).append(row)
             except (ValueError, ArithmeticError) as exc:
                 issues.append(dict(code="INVALID_FIELD", reason=str(exc), **location))
-    checks = cross_check(store, payload.get("expected_account_totals", []), records, issues)
+    checks, check_summary = cross_check(store, payload.get("expected_account_totals", []), records, issues)
     return dict(batch_id=batch["batch_id"], status=batch["status"], valid=not issues,
-                issues=issues, skipped=skipped, checks=checks, records=records,
+                issues=issues, skipped=skipped, warnings=warnings, checks=checks,
+                check_summary=check_summary, records=records,
+                pre_opening_records=pre_opening_records,
                 counts={k: len(v) for k, v in records.items()})
 
 
@@ -198,7 +265,10 @@ def create(store, payload):
     ident = uuid4().hex
     batch = dict(batch_id=ident, status="pending", created_at=now(), payload=payload)
     write_json(store.state / "staging" / (ident + ".json"), batch)
-    return inspect_batch(store, batch)
+    preview = inspect_batch(store, batch)
+    from .insight import build_feedback
+    preview["feedback"] = build_feedback(store, preview=preview, write_status="preview")
+    return preview
 
 
 def digest(data):
@@ -237,6 +307,16 @@ def commit(store, batch, backup, *, build=False, **flags):
             result["build"] = rebuild(store)
         except (OSError, ValueError) as exc:
             result["build_error"] = f"账本已提交，请勿重复入账。看板生成失败 {exc}"
+    from .insight import build_feedback
+    retracts = []
+    if records.get("cashflows") and any(r["type"] in {"DEPOSIT", "WITHDRAWAL"} for r in records["cashflows"]):
+        retracts.append("补入外部资金流后，此前按零出入金估算的期间收益率已失效，须按最新资金流重算。")
+    delta = {
+        "kind": "committed_evidence",
+        "changes": [f"{k}: +{v}" for k, v in preview["counts"].items()],
+        "retracts": retracts,
+    }
+    result["feedback"] = build_feedback(store, write_status="committed", delta=delta)
     return result
 
 
@@ -261,7 +341,15 @@ def undo(store, batch, backup):
             else:
                 atomic_write(path, data)
         batch.update(status="undone", undone_at=now())
-    return summary(batch)
+    from .insight import build_feedback
+    result = summary(batch)
+    result["feedback"] = build_feedback(
+        store,
+        write_status="undone",
+        delta={"kind": "undone_commit", "changes": [f"{k}: restored" for k in names],
+               "retracts": [f"已撤销批次 {batch['batch_id']}，其衍生的入账结论已作废。"]},
+    )
+    return result
 
 
 def summary(batch):
@@ -284,7 +372,10 @@ def stage(store, operation, batch_id=None, **kwargs):
         if batch["batch_id"] != batch_id or batch["status"] != ("committed" if operation == "undo" else "pending"):
             raise FinanceError("批次状态不允许该操作")
         if operation == "preview":
-            return inspect_batch(store, batch)
+            preview = inspect_batch(store, batch)
+            from .insight import build_feedback
+            preview["feedback"] = build_feedback(store, preview=preview, write_status="preview")
+            return preview
         if operation == "discard":
             batch.update(status="discarded", discarded_at=now())
             batch.pop("payload")

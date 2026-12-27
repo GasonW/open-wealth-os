@@ -80,3 +80,10 @@ fin patrol configure --add-prompt annual "结合今年 XIRR 与宽基对比，�
      ```
      > 若工作区位于 `~/Documents`、`~/Downloads`、`~/Desktop` 或 iCloud 目录，macOS 后台任务可能触发 TCC 权限拦截，请提前提醒用户把数据目录放在 `~/WealthData` 或授权终端磁盘访问权限。
    - **Agent 平台原生定时任务**（如 T3 Code / Claude / OpenClaw 定时调度）：也可以直接由宿主平台按周期定时执行 `fin patrol run --cadence due` 并把报告发给用户解读。
+
+---
+
+## 提醒去重与失效收口原则
+
+- 同一条已解释、已跳过或已被新材料解决的异常线索，不得在每次对话或每次巡检中反复推送制造噪音；
+- 仅当出现新的区分性事实、市场价格突破新阈值或达到真实到期日节点时，才重新触发对应提醒。

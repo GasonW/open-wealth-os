@@ -188,9 +188,14 @@ def configure(store, args):
                 raise FinanceError("未知宽基")
             settings["benchmarks"] = values
         else:
+            previous_rigor = settings.get("rigor_level")
             for k in ("rigor_level", "storage_backend", "single_stock_max_pct"):
                 if getattr(args, k) is not None:
                     settings[k] = getattr(args, k)
+            if args.rigor_level == "strict" and (previous_rigor != "strict" or not settings.get("system_gate_start_date")):
+                settings["system_gate_start_date"] = str(date.today())
+            elif args.rigor_level in {"lite", "standard"}:
+                settings.pop("system_gate_start_date", None)
             if settings["storage_backend"] != "git":
                 settings["git_sync"] = dict(enabled=False, auto_push=False)
             if args.view_adapters is not None:

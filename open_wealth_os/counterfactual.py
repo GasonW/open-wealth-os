@@ -132,7 +132,7 @@ def _detect_behaviors(trades_list, actions, through: str) -> list[str]:
         if tr["side"] == "BUY":
             if last_sell_price is not None and px >= last_sell_price * Decimal("1.20"):
                 flags.append(
-                    f"高位追回：{last_sell_day} 按 {last_sell_price:.2f} 卖出后，{day} 按 {px:.2f} (+{((px/last_sell_price - 1)*100):.0f}%) 买回"
+                    f"高于上次卖价买回：{last_sell_day} 按 {last_sell_price:.2f} 卖出后，{day} 按 {px:.2f} (+{((px/last_sell_price - 1)*100):.0f}%) 买回"
                 )
                 last_sell_price = None
             running_shares += qty
@@ -141,7 +141,7 @@ def _detect_behaviors(trades_list, actions, through: str) -> list[str]:
             avg_cost = (running_cost / running_shares) if running_shares > 0 else None
             if avg_cost and px <= avg_cost * Decimal("0.82"):
                 flags.append(
-                    f"低位割肉：{day} 按 {px:.2f} 卖出（较当时均价 {avg_cost:.2f} 折价 {((1 - px/avg_cost)*100):.0f}%）"
+                    f"低于均价卖出：{day} 按 {px:.2f} 卖出（较当时均价 {avg_cost:.2f} 折价 {((1 - px/avg_cost)*100):.0f}%）"
                 )
             if running_shares > 0:
                 sold = min(qty, running_shares)
@@ -247,25 +247,47 @@ def replay_ticker(store, raw_code: str, through: str, *, market_filter: str | No
         }
 
     # 3. Counterfactual B: Never sell (execute every BUY, skip all SELLs)
+    # Check daily cash feasibility: skipping a SELL before a later BUY requires extra capital.
     ns_shares = ZERO
+    running_cash_actual = ZERO
+    peak_capital_actual = ZERO
+    running_cash_ns = ZERO
+    peak_capital_ns = ZERO
     for tr in related:
+        qty = decimal(tr["quantity"])
+        px = decimal(tr["price"])
+        fee = decimal(tr["fee"]) if tr.get("fee") else ZERO
+        fx = market.fx(currency, tr["trade_date"])
         if tr["side"] == "BUY":
+            outflow = (qty * px + fee) * fx
+            running_cash_actual -= outflow
+            peak_capital_actual = max(peak_capital_actual, -running_cash_actual)
+            running_cash_ns -= outflow
+            peak_capital_ns = max(peak_capital_ns, -running_cash_ns)
             mult = _split_multiplier(actions, kind, code, tr["trade_date"], ref_date)
-            ns_shares += decimal(tr["quantity"]) * mult
+            ns_shares += qty * mult
+        elif tr["side"] == "SELL":
+            inflow = max(ZERO, qty * px - fee) * fx
+            running_cash_actual += inflow
+    extra_capital_cny = max(ZERO, peak_capital_ns - peak_capital_actual)
+    budget_feasible = extra_capital_cny <= Decimal("0.01")
     ns_end_orig = ns_shares * ref_price
     ns_end_cny = ns_end_orig * ref_fx
     ns_pnl_orig = ns_end_orig + div_orig - buy_orig
     ns_pnl_cny = ns_end_cny + div_cny - buy_cny
     never_sell = {
+        "budget_feasible": budget_feasible,
+        "额外所需本金_CNY": _q2(extra_capital_cny),
         "累计买单股数（含拆股）": _shares(ns_shares),
         "总买入投入_CNY": _q2(buy_cny),
-        "只买不卖盈亏_原币": _q2(ns_pnl_orig),
-        "只买不卖盈亏_CNY": _q2(ns_pnl_cny),
-        "只买不卖收益率": _pct(ns_pnl_cny / buy_cny) if buy_cny > 0 else None,
-        "卖出行为净影响_CNY": _q2(actual_pnl_cny - ns_pnl_cny),
+        "只买不卖盈亏_原币": _q2(ns_pnl_orig) if budget_feasible else None,
+        "只买不卖盈亏_CNY": _q2(ns_pnl_cny) if budget_feasible else None,
+        "只买不卖收益率": _pct(ns_pnl_cny / buy_cny) if (budget_feasible and buy_cny > 0) else None,
+        "卖出行为净影响_CNY": _q2(actual_pnl_cny - ns_pnl_cny) if budget_feasible else None,
         "卖出行为评价": (
-            "历史卖出保住了利润（优于只买不卖）" if actual_pnl_cny > ns_pnl_cny + Decimal("100")
-            else ("历史中途卖出/波段操作显著少赚" if actual_pnl_cny < ns_pnl_cny - Decimal("100") else "基本持平")
+            "跳过卖出需追加额外本金，与实际资金预算不可比，暂不评估卖出净影响" if not budget_feasible
+            else ("历史卖出优于只买不卖" if actual_pnl_cny > ns_pnl_cny + Decimal("100")
+                  else ("历史卖出后标的涨幅高于实际保留收益" if actual_pnl_cny < ns_pnl_cny - Decimal("100") else "基本持平"))
         ),
     }
 
@@ -300,7 +322,7 @@ def replay_ticker(store, raw_code: str, through: str, *, market_filter: str | No
         "反事实_首买拿到今天": hold_first,
         "反事实_全部买单只买不卖": never_sell,
         "反事实_同现金流投宽基": benchmarks,
-        "历史行为诊断": _detect_behaviors(related, actions, through) or ["暂无明显追高或恐慌割肉痕迹"],
+        "历史行为诊断": _detect_behaviors(related, actions, through) or ["暂无高于上次卖价买回或低于均价卖出的成交序列"],
     }
 
 
@@ -326,16 +348,31 @@ def counterfactual_report(store, tickers: list[str] | None = None, through: str 
         for raw in targets
     ]
     total_actual = sum((decimal(x["实际交易表现"]["累计净盈亏_CNY"]) for x in items if "实际交易表现" in x), ZERO)
-    total_never_sell = sum((decimal(x["反事实_全部买单只买不卖"]["只买不卖盈亏_CNY"]) for x in items if "反事实_全部买单只买不卖" in x), ZERO)
+    infeasible = [x["代码"] for x in items if "反事实_全部买单只买不卖" in x and not x["反事实_全部买单只买不卖"].get("budget_feasible", True)]
+    all_feasible = not infeasible
+    total_never_sell = (
+        sum((decimal(x["反事实_全部买单只买不卖"]["只买不卖盈亏_CNY"]) for x in items
+             if "反事实_全部买单只买不卖" in x and x["反事实_全部买单只买不卖"].get("只买不卖盈亏_CNY") is not None), ZERO)
+        if all_feasible else None
+    )
     return {
         "截至": through,
         "复盘标的": [x["代码"] for x in items],
-        "汇总对比": {"data_status": "insufficient_data", "reason": "缺汇率"} if any(x.get("缺汇率") for x in items) else {
-            "实际累计净盈亏_CNY": _q2(total_actual),
-            "只买不卖累计盈亏_CNY": _q2(total_never_sell),
-            "历史卖出与波段净影响_CNY": _q2(total_actual - total_never_sell),
-            "口径说明": "严格计入历史拆股、手续费、实际汇率与已收分红；用于量化「选股能力」vs「持有/退出纪律」的真实贡献。",
-        },
+        "汇总对比": (
+            {"data_status": "insufficient_data", "reason": "缺汇率"} if any(x.get("缺汇率") for x in items)
+            else {
+                "budget_feasible": all_feasible,
+                "预算不可比标的": infeasible,
+                "实际累计净盈亏_CNY": _q2(total_actual),
+                "只买不卖累计盈亏_CNY": _q2(total_never_sell) if all_feasible else None,
+                "历史卖出与波段净影响_CNY": _q2(total_actual - total_never_sell) if all_feasible else None,
+                "口径说明": (
+                    "存在卖出后再用同笔资金买回的序列，跳过卖出需追加本金，暂不汇总只买不卖净影响。"
+                    if not all_feasible
+                    else "严格计入历史拆股、手续费、实际汇率与已收分红；仅在相同资金预算可行时比较只买不卖。"
+                ),
+            }
+        ),
         "逐标的复盘": items,
     }
 

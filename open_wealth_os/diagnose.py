@@ -111,33 +111,49 @@ def friction(store, through, trades, market, initial):
     samples = [r for r in trades if r["side"] in {"BUY", "SELL"}]
     if not samples:
         return dimension(None, "insufficient_data", "无有效期内买卖成交", "导入期后成交和手续费")
-    cost, high, known, missing = ZERO, [], 0, False
+    high_cost, total_cost, high, known, zero_fees, missing_fx = ZERO, ZERO, [], 0, 0, False
     for row in samples:
         gross = decimal(row["quantity"]) * decimal(row["price"])
-        if not row["fee"] or not gross:
+        if row["fee"] == "" or row["fee"] is None or not gross:
             continue
         known += 1
         fee = decimal(row["fee"])
+        if fee == 0:
+            zero_fees += 1
+        fx = market.fx(row["currency"], row["trade_date"])
+        if fx is None:
+            missing_fx = True
+        else:
+            total_cost += fee * fx
         if fee / gross >= Decimal("0.005"):
             high.append(row["id"])
-            fx = market.fx(row["currency"], row["trade_date"])
-            if fx is None:
-                missing = True
-            else:
-                cost += fee * fx
+            if fx is not None:
+                high_cost += fee * fx
     replay = counterfactual_report(store, through=through)
     invalid = {r["code"] for r in initial if r["kind"] == "holding"}
     invalid.update(r["code"] for r in trades if r["side"].startswith("TRANSFER"))
     targets = replay["复盘标的"]
-    usable = not invalid.intersection(targets) and all(
-        market.price((r["market"], r["code"], r["currency"]), through) for r in samples if r["code"] in targets)
-    result = dict(high_fee_count=len(high) if known else None, high_fee_cost_cny=float(cost) if known and not missing else None,
-                  known_fees=known, trades=len(samples), top_tickers=targets,
-                  counterfactual=replay["汇总对比"] if usable else None)
-    partial = missing or known < len(samples) or not usable or replay["汇总对比"].get("data_status") == "insufficient_data"
+    budget_ok = replay["汇总对比"].get("budget_feasible", True)
+    usable = (not invalid.intersection(targets) and budget_ok and all(
+        market.price((r["market"], r["code"], r["currency"]), through) for r in samples if r["code"] in targets))
+    other_cost = total_cost - high_cost
+    result = dict(
+        total_explicit_fees_cny=float(total_cost) if known and not missing_fx else None,
+        high_fee_count=len(high) if known else None,
+        high_fee_cost_cny=float(high_cost) if known and not missing_fx else None,
+        other_fee_cost_cny=float(other_cost) if known and not missing_fx else None,
+        known_fees=known,
+        zero_fees=zero_fees,
+        missing_fees=len(samples) - known,
+        trades=len(samples),
+        top_tickers=targets,
+        counterfactual_budget_feasible=budget_ok,
+        counterfactual=replay["汇总对比"] if usable else None,
+    )
+    partial = missing_fx or known < len(samples) or not usable or replay["汇总对比"].get("data_status") == "insufficient_data"
     return dimension(result, "estimated" if partial else "complete",
-                     "缺费用、报价、汇率或完整建仓历史" if partial else "按成交额排名前五回放，显性费率阈值 0.5%",
-                     "核对高费率成交和持有反事实", high)
+                     "缺费用、报价、汇率或完整建仓历史（或反事实资金预算不可比）" if partial else "按成交额排名前五回放，同时统计全量交易税费与 >=0.5% 子集",
+                     "核对主要费用构成与高费率成交", high)
 
 
 def diagnose(store, through=None):

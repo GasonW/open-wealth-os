@@ -8,7 +8,7 @@ fin connect-card --target <doubao|claude|codex|t3|generic>
 ```
 再结合用户当前的持久化后端，整理成下面**复制即用**的接入卡交付给用户。
 
-> ⚠️ **安全红线**：接入卡中**绝不写入任何 PAT Token、SSH 私钥或飞书 App Secret**！只给安全的仓库地址/空间提示，引导用户在目标 Agent 里通过安全方式完成授权登录。
+> ⚠️ **安全红线**：接入卡中**绝不写入任何 PAT Token、SSH 私钥或飞书 App Secret**！只给安全的仓库地址/空间提示，引导用户在目标 Agent 里通过安全方式完成授权登录。未确认提交的暂存草稿（`state/staging/`）与无痕试算数据永不同步到远端或飞书空间。
 
 ---
 

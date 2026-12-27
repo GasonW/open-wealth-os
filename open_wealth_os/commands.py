@@ -8,12 +8,13 @@ from . import remote_sync, workspace, patrol, feishu_sync, scheduler
 from .accounts import KINDS, MODES
 from .cloud import pre_pull, post_write_sync
 from .diagnose import diagnose
+from .insight import insight_command
 from .onboarding import STEPS, onboard
 from .staging import stage
 from .storage import MARKETS, iso_date, resolve_workspace
 
 EXTENSIONS = {"patrol": patrol, "schedule": scheduler, "feishu": feishu_sync}
-COMMANDS = {*EXTENSIONS, "member", "account", "asset", "config", "onboard", "stage", "diagnose", "remote", "connect-card"}
+COMMANDS = {*EXTENSIONS, "member", "account", "asset", "config", "onboard", "stage", "diagnose", "insight", "remote", "connect-card"}
 
 
 def register(cmd):
@@ -87,6 +88,12 @@ def register(cmd):
             for option in ("skip-pre-opening", "skip-duplicates", "build"):
                 p.add_argument("--" + option, action="store_true")
     cmd.add_parser("diagnose").add_argument("--through", type=iso_date)
+    ins = cmd.add_parser("insight")
+    ins.add_argument("--batch", dest="batch_id")
+    ins.add_argument("--file", type=Path)
+    ins.add_argument("--stdin", action="store_true")
+    ins.add_argument("--ephemeral", action="store_true")
+    ins.add_argument("--through", type=iso_date)
     remote = group("remote")
     for op in ("status", "pull", "push"):
         remote.add_parser(op)
@@ -112,6 +119,10 @@ def bootstrap(args):
         return {"workspace": str(resolve_workspace(args.workspace))}
     if args.command == "remote" and args.operation == "connect-git":
         return remote_sync.connect_git(args.url, args.dir, args.set_default, args.branch)
+    if args.command == "insight" and getattr(args, "ephemeral", False):
+        raw = args.file.read_text(encoding="utf-8-sig") if args.file else sys.stdin.read()
+        payload = json.loads(raw, parse_float=str) if raw.strip() else {}
+        return insight_command(payload=payload, through=args.through, ephemeral=True)
 
 
 def dispatch(store, args, mode):
@@ -120,6 +131,15 @@ def dispatch(store, args, mode):
         return EXTENSIONS[key].dispatch(store, args)
     if key == "diagnose":
         return diagnose(store, args.through)
+    if key == "insight":
+        payload = None
+        if getattr(args, "file", None):
+            payload = json.loads(args.file.read_text(encoding="utf-8-sig"), parse_float=str)
+        elif getattr(args, "stdin", False):
+            raw = sys.stdin.read()
+            payload = json.loads(raw, parse_float=str) if raw.strip() else {}
+        return insight_command(store, batch_id=args.batch_id, payload=payload, through=args.through,
+                               ephemeral=bool(payload is not None and not args.batch_id))
     if key == "connect-card":
         return remote_sync.connect_card(store, args.target)
     if key == "remote":

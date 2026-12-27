@@ -95,5 +95,7 @@ def included(store, account):
 
 
 def gate_active(store, day):
+    if store.settings["rigor_level"] != "strict":
+        return False
     start = store.settings.get("system_gate_start_date")
-    return str(day) >= start if start else store.settings["rigor_level"] == "strict"
+    return str(day) >= start if start else True

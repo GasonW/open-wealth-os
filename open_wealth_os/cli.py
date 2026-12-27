@@ -697,7 +697,7 @@ def _run_cli(args):
     try:
         result = commands.bootstrap(args)
         if result is None:
-            readonly = (args.command in {"status", "check", "market-health", "freshness", "patrol", "schedule", "feishu"} and
+            readonly = (args.command in {"status", "check", "market-health", "freshness", "patrol", "schedule", "feishu", "insight"} and
                         not (args.command == "feishu" and args.operation == "pull" and not args.dry_run))
             store = Store(args.workspace, vault=args.vault, readonly=readonly)
             with store.lock(timeout=20):
