@@ -359,6 +359,35 @@ def weekly_household_series(
             start_day = max(start_day, baseline_day)
     endpoints = _week_endpoints(start_day, end_day, max_weeks=max_weeks)
 
+    gap_windows: list[tuple[date, dict]] = []
+    latest_verified: dict[str, date] = {}
+    for row in snapshots:
+        if (row["date"] <= day_str and row["type"] in {"account_net", "account_display", "holding", "cash", "mmf"}
+                and row["verification_status"].startswith("verified_")):
+            snap_d = date.fromisoformat(row["date"])
+            if row["account_id"] not in latest_verified or snap_d > latest_verified[row["account_id"]]:
+                latest_verified[row["account_id"]] = snap_d
+    for row in store.read("pending_reconciliations"):
+        if row.get("status") != "open":
+            continue
+        if row.get("kind") not in {"snapshot_gap", "in_transit", "double_count_risk"}:
+            continue
+        acct = row.get("account_id") or ""
+        created_d = date.fromisoformat(row["created_at"]) if row.get("created_at") else end_day
+        created_sun = created_d + timedelta(days=6 - created_d.weekday())
+        if row["kind"] in {"snapshot_gap", "double_count_risk"} and acct in latest_verified:
+            snap_d = latest_verified[acct]
+            snap_sun = snap_d + timedelta(days=6 - snap_d.weekday())
+            eff_sun = snap_sun + timedelta(days=7)
+        else:
+            eff_sun = created_sun
+        gap_windows.append((eff_sun, {
+            "id": row["id"],
+            "account": account_label(acct, store) if acct else "家庭全局",
+            "target": row.get("target") or "",
+            "kind": row["kind"],
+        }))
+
     points = []
     prev_point = None
     prev_inputs = None
@@ -428,6 +457,8 @@ def weekly_household_series(
                         "请核查是否存在跨户双计、大额出入金未同步或漏录快照"
                     )
 
+        pt_sun = pt_day + timedelta(days=6 - pt_day.weekday())
+        pt_gaps = [info for eff_sun, info in gap_windows if pt_sun >= eff_sun]
         point = {
             "week": week_label,
             "date": pt_str,
@@ -452,6 +483,7 @@ def weekly_household_series(
             "scopeNote": scope_note,
             "anomaly": anomaly,
             "anomalyNote": anomaly_note,
+            "pendingGaps": pt_gaps,
         }
         if explain:
             inputs = (pt_day, hh["accounts"], equity, funds)

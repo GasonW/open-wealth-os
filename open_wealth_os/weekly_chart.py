@@ -75,6 +75,14 @@ CSS = """
 .wk-info strong, .wk-line b:not(.pos):not(.neg) { color: var(--text); }
 .wk-info p { margin: 4px 0; line-height: 1.55; }
 .wk-info .wk-warning { color: var(--warn); }
+.wk-gap-tag {
+  display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px; margin-left: 6px;
+  background: var(--warn-soft, rgba(217, 119, 6, 0.13)); color: var(--warn);
+  border: 1px solid rgba(217, 119, 6, 0.30); font-weight: 600; vertical-align: 1px;
+}
+.wk-line-legend { display: inline-flex; gap: 10px; font-size: 11px; color: var(--muted-text); align-items: center; }
+.wk-line-legend i { display: inline-block; width: 13px; border-top: 2px solid var(--accent-color); vertical-align: middle; margin-right: 4px; }
+.wk-line-legend i.is-dash { border-top-style: dashed; opacity: .75; }
 .wk-info summary { cursor: pointer; padding: 5px 0; color: var(--accent-color); }
 .wk-rule { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 7px; }
 .wk-caption { grid-area: 3 / 1; font-size: 11px; padding: 2px 0 8px; text-align: center; }
@@ -142,7 +150,8 @@ def _axis(value, span):
     return f"{value:,.{2 if span < 10 else 0}f}"
 
 
-def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
+def _layer(pts, xs, series, cuts, *, drawer, mode, uid, provisional=None):
+    prov = provisional or [False] * len(pts)
     data = [[p[key] for p in pts] for key, _, _ in series]
     known = [v for values in data for v in values if v is not None]
     lo, hi = min(known, default=0), max(known, default=0)
@@ -163,9 +172,8 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
         parts.append(f'<path d="M{LEFT} {y(value):.2f}H{RIGHT}" {stroke}/>'
                      f'<text x="554" y="{y(value)+4:.2f}" class="svg-txt" text-anchor="end">{_axis(value, span)}</text>')
 
-    # Comparable runs use solid strokes; scope or quote transitions bridge with
-    # a soft dashed connector instead of splitting the chart into fragments.
-    starts = [0] + [i for i in range(1, len(pts)) if cuts[i]] + [len(pts)]
+    # Comparable runs use solid strokes; provisional weeks draw as calm dashed
+    # lines in the series color; scope or quote transitions use warm dashed bridges.
     markers = [[] for _ in pts]
     for j, ((key, _, color), values) in enumerate(zip(series, data)):
         ys = [y(v) if v is not None else None for v in values]
@@ -175,7 +183,7 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
         if not j:
             grad = f'{uid}-{mode}'
             parts.append(f'<defs><linearGradient id="{grad}" x2="0" y2="1">'
-                         f'<stop stop-color="{color}" stop-opacity=".18"/>'
+                         f'<stop stop-color="{color}" stop-opacity=".16"/>'
                          f'<stop offset="1" stop-color="{color}" stop-opacity=".01"/></linearGradient></defs>')
             run = []
             for i, cy in enumerate(ys):
@@ -186,21 +194,42 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
                     parts.append(f'<path d="{area_path} V{BOTTOM+4} H{run[0][0]:.2f}Z" fill="url(#{grad})"/>')
                 if cy is None:
                     run = []
-        for a, b in zip(starts, starts[1:]):
-            if b - a < 2 or None in ys[a:b]:
+        solid_run = []
+        dash_sec = ' stroke-dasharray="4 4"' if j and key in {"stocksCny", "stocksPnlCny"} else ""
+        def _flush_solid():
+            if len(solid_run) >= 2:
+                path = "M" + " L".join(f"{px:.2f},{py:.2f}" for px, py in solid_run)
+                parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-linejoin="round" '
+                             f'stroke-width="{1.8 if j else 2.4}"{dash_sec}/>')
+            solid_run.clear()
+
+        for i in range(len(pts)):
+            if ys[i] is None:
+                _flush_solid()
                 continue
-            path = "M" + " L".join(f"{xs[i]:.2f},{ys[i]:.2f}" for i in range(a, b))
-            dash = ' stroke-dasharray="4 4"' if j and key in {"stocksCny", "stocksPnlCny"} else ""
-            parts.append(f'<path d="{path}" fill="none" stroke="{color}" stroke-linejoin="round" '
-                         f'stroke-width="{1.8 if j else 2.4}"{dash}/>')
-        for i in range(1, len(pts)):
-            if cuts[i] and ys[i - 1] is not None and ys[i] is not None:
+            if i == 0 or ys[i - 1] is None:
+                solid_run.append((xs[i], ys[i]))
+                continue
+            if cuts[i]:
+                _flush_solid()
                 t_stroke = "var(--warn)" if not j else color
                 t_opacity = ".88" if not j else ".5"
                 parts.append(
                     f'<line x1="{xs[i-1]:.2f}" y1="{ys[i-1]:.2f}" x2="{xs[i]:.2f}" y2="{ys[i]:.2f}" '
                     f'stroke="{t_stroke}" stroke-dasharray="4 3" stroke-width="{1.5 if j else 2.0}" opacity="{t_opacity}"/>'
                 )
+                solid_run.append((xs[i], ys[i]))
+            elif prov[i] and not j:
+                _flush_solid()
+                parts.append(
+                    f'<line x1="{xs[i-1]:.2f}" y1="{ys[i-1]:.2f}" x2="{xs[i]:.2f}" y2="{ys[i]:.2f}" '
+                    f'stroke="{color}" stroke-dasharray="5 4" stroke-width="2.2" opacity=".76"/>'
+                )
+                solid_run.append((xs[i], ys[i]))
+            else:
+                solid_run.append((xs[i], ys[i]))
+        _flush_solid()
+
         for i, (x, cy) in enumerate(zip(xs, ys)):
             if cy is None:
                 continue
@@ -210,12 +239,15 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid):
                 parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="7.5" fill="none" stroke="#ef4444" stroke-width="1.5"/>')
             if is_cut and not j:
                 parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="4.2" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>')
+            elif prov[i] and not j:
+                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="3.8" fill="var(--surface)" stroke="{color}" stroke-width="2.1"/>')
             elif len(pts) <= 16 or anomaly:
                 parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="3.2" fill="{color}" stroke="var(--surface)" stroke-width="1.4"/>')
     return "".join(parts) + "</g>", markers
 
 
-def _window(pts, series, cuts, drawer, uid, render_reading):
+def _window(pts, series, cuts, drawer, uid, render_reading, provisional=None):
+    prov = provisional or [False] * len(pts)
     n = len(pts)
     step = (RIGHT - LEFT) / max(n-1, 1)
     xs = [LEFT + step*i for i in range(n)] if n > 1 else [(LEFT + RIGHT) / 2]
@@ -225,7 +257,7 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
     for mode, lines in (("solo", series[:1]), ("multi", series)):
         if mode == "multi" and len(series) == 1:
             continue
-        layer, markers[mode] = _layer(pts, xs, lines, cuts, drawer=drawer, mode=mode, uid=uid)
+        layer, markers[mode] = _layer(pts, xs, lines, cuts, drawer=drawer, mode=mode, uid=uid, provisional=prov)
         parts.append(layer)
     for i in sorted({0, (n - 1) // 2, n - 1}):
         anchor = "middle" if n == 1 else "start" if i == 0 else "end" if i == n-1 else "middle"
@@ -253,9 +285,11 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
                      f'{head}</div><div class="wk-info">{info}</div></div>')
     hints = ["纵轴随区间缩放"]
     if any(cuts[1:]):
-        hints.append("虚线与橙圈标记口径或报价变化")
+        hints.append("橙虚线标记口径或报价变化")
     elif cuts[0]:
         hints.append(f'{escape(pts[0]["date"][5:])} 起按新口径统计')
+    if any(prov):
+        hints.append("蓝虚线为含待核对项暂估")
     if drawer == 1 and any(p.get("anomaly") for p in pts):
         hints.append("红圈标记金融异动")
     parts.append(f'<div class="wk-caption">{" · ".join(hints)}</div>')
@@ -273,8 +307,9 @@ def _window(pts, series, cuts, drawer, uid, render_reading):
     return "".join(parts) + "</div>"
 
 
-def chart(pts, series, title, drawer, cuts, render_reading, *, history=False):
+def chart(pts, series, title, drawer, cuts, render_reading, *, history=False, provisional=None):
     """Focus on the latest comparable run, keeping all recorded values accessible."""
+    prov = provisional or [False] * len(pts)
     last_break = max((i for i, cut in enumerate(cuts) if cut), default=0)
     start = max(last_break, len(pts)-12)
     ranges = {}
@@ -289,8 +324,11 @@ def chart(pts, series, title, drawer, cuts, render_reading, *, history=False):
             if len(pts) > weeks:
                 ranges[len(pts)-weeks] = f"近 {weeks} 周"
     name = "wk-stocks" if history else f"wk-d{drawer}"
-    parts = [f'<article class="wk-card"><div class="wk-title"><strong>{title}</strong>'
-             '<small>点按<span class="wk-drag">或横滑</span>查看</small></div>'
+    right_hint = (
+        '<span class="wk-line-legend"><span><i></i>已核平</span><span><i class="is-dash"></i>含待核对</span></span>'
+        if any(prov) else '<small>点按<span class="wk-drag">或横滑</span>查看</small>'
+    )
+    parts = [f'<article class="wk-card"><div class="wk-title"><strong>{title}</strong>{right_hint}</div>'
              '<div class="wk-tools">']
     if len(series) > 1:
         parts.append(f'<input type="checkbox" class="state-radio wk-compare" id="{name}-compare">'
@@ -300,5 +338,5 @@ def chart(pts, series, title, drawer, cuts, render_reading, *, history=False):
         checked = "" if j else " checked"
         parts.append(f'<input class="state-radio wk-range" type="radio" name="{name}" id="{uid}"{checked}>'
                      f'<label class="wk-tab" for="{uid}">{label}</label>'
-                     + _window(pts[offset:], series, cuts[offset:], drawer, uid, render_reading))
+                     + _window(pts[offset:], series, cuts[offset:], drawer, uid, render_reading, provisional=prov[offset:]))
     return "".join(parts) + "</div></article>"

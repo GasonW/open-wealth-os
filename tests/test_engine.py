@@ -234,6 +234,25 @@ class Engine(unittest.TestCase):
         clamped = weekly_household_series(Store(self.root), END, explain=True)["points"]
         self.assertEqual([p["date"] for p in clamped], ["2024-02-25", "2024-03-03", "2024-03-10"])
         self.assertFalse(any(p["scopeChanged"] for p in clamped))
+        # Open snapshot gaps mark weeks after the account's latest verified snapshot week as provisional.
+        self.s.write("pending_reconciliations", [{
+            "id": "REC-TEST-1", "created_at": "2024-03-05", "account_id": "A",
+            "target": "测试活期", "kind": "snapshot_gap", "impact_cny": "5000.00",
+            "reason": "待补录", "due_date": "2024-03-15", "status": "open", "resolved_at": "", "note": "",
+        }])
+        prov_pts = weekly_household_series(Store(self.root), END, explain=True)["points"]
+        self.assertFalse(prov_pts[-1]["pendingGaps"])  # A has a verified snapshot on END (2024-03-10)
+        self.s.write("pending_reconciliations", [{
+            "id": "REC-TEST-2", "created_at": "2024-03-05", "account_id": "A",
+            "target": "在途资金", "kind": "in_transit", "impact_cny": "5000.00",
+            "reason": "在途", "due_date": "2024-03-15", "status": "open", "resolved_at": "", "note": "",
+        }])
+        prov_pts = weekly_household_series(Store(self.root), END, explain=True)["points"]
+        self.assertEqual(len(prov_pts[-1]["pendingGaps"]), 1)
+        prov_html = _weekly_trend(prov_pts, 1)
+        self.assertIn("1 项余额待核对", prov_html)
+        self.assertIn("暂估 <b class=\"\">+¥2,000.00</b>", prov_html)
+        self.assertIn('stroke-dasharray="5 4"', prov_html)
 
     def test_weekly_stale_and_first_quotes_do_not_become_weekly_returns(self):
         self.broker()

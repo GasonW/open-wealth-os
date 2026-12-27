@@ -3181,16 +3181,20 @@ def _weekly_trend(pts, drawer):
         pct = point.get(key.removesuffix("Cny") + "Pct")
         info = point.get("insight", {})
         limited = _week_boundary(point, drawer) or info.get("stale") or info.get("missing")
-        suffix = f" ({pct:+.1f}%)" if pct is not None and not limited else ""
-        label = "账面差额" if limited else "较上周"
-        return f'{label} <b class="{"" if limited else _pnl(diff)}">{_money(diff, 2, signed=True)}{suffix}</b>'
+        provisional = drawer == 1 and key == "wowNetWorthCny" and bool(point.get("pendingGaps"))
+        if limited:
+            return f'账面差额 <b class="">{_money(diff, 2, signed=True)}</b>'
+        if provisional:
+            return f'暂估 <b class="">{_money(diff, 2, signed=True)}</b>'
+        suffix = f" ({pct:+.1f}%)" if pct is not None else ""
+        return f'较上周 <b class="{_pnl(diff)}">{_money(diff, 2, signed=True)}{suffix}</b>'
 
     legend = "".join(f'<span><i style="color:{color}"></i>{name}</span>' for _, name, color in series)
     prev_by_date = {pts[i]["date"]: pts[i - 1] for i in range(1, len(pts))}
 
-    def _dline(label, val_str, *, sub="", cls=""):
+    def _dline(label, val_str, *, sub="", cls="", badge=""):
         sub_html = f"<small>{_escape(sub)}</small>" if sub else ""
-        return f'<div class="wk-line"><span>{_escape(label)}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
+        return f'<div class="wk-line"><span>{_escape(label)}{badge}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
 
     def reading(point):
         amount = _money(point[series[0][0]], 2, signed=pnl)
@@ -3219,10 +3223,23 @@ def _weekly_trend(pts, drawer):
                     d_label = "负债减少" if debt_impact > 0 else "新增负债"
                     d_sub = "房贷本金减少，净资产增加" if debt_impact > 0 else "负债余额增加"
                     rows.append(_dline(d_label, _money(debt_impact, 2, signed=True), sub=d_sub))
-                if cash_other:
+                gaps = point.get("pendingGaps") or []
+                if cash_other or gaps:
+                    if gaps:
+                        short_names = []
+                        for g in gaps:
+                            t = (g.get("target") or g.get("account") or "").split("（")[0].split("(")[0].strip()
+                            if t and t not in short_names:
+                                short_names.append(t)
+                        shown = "、".join(short_names[:2]) + (f" 等 {len(short_names)} 项" if len(short_names) > 2 else "")
+                        gap_badge = f'<span class="wk-gap-tag">{len(gaps)} 项余额待核对</span>'
+                        gap_sub = f"{shown}尚未更新，补录后自动校准" if shown else "部分活期或在途余额尚未更新，补录后自动校准"
+                    else:
+                        gap_badge = ""
+                        gap_sub = "外币汇兑、活期变动与核验校准"
                     rows.append(_dline(
                         "现金、汇率与其他", _money(cash_other, 2, signed=True),
-                        sub="外币汇兑、活期变动与核验校准",
+                        sub=gap_sub, badge=gap_badge,
                     ))
             elif drawer == 2:
                 wow_inv = Decimal(str(point["wowInvestCny"]))
@@ -3254,7 +3271,8 @@ def _weekly_trend(pts, drawer):
         return head, explanation + "".join(rows) + _week_drivers(point, drawer, collapsed=True)
 
     cuts = [_week_boundary(p, drawer) for p in pts]
-    chart = weekly_chart.chart(pts, series, title, drawer, cuts, reading)
+    provisional = [bool(drawer == 1 and p.get("pendingGaps")) for p in pts]
+    chart = weekly_chart.chart(pts, series, title, drawer, cuts, reading, provisional=provisional)
     headers = ["截至日", *(name for _, name, _ in series), "本周变动"]
     rows = []
     for point in reversed(pts):
