@@ -280,6 +280,18 @@ class Regressions(unittest.TestCase):
         self.assertIn("基金理财盈亏", d3)
         self.assertIn("标的贡献明细", d3)
 
+        # Adding a pure cash account (e.g. pension cash) breaks Drawer 1 scope, NOT Drawer 2/3 investment continuity.
+        pts[1]["scopeChanged"] = True
+        pts[1]["insight"]["accounts"].append({"name": "新现金户", "kind": "金融账户", "delta": 12000.0, "event": "新纳入"})
+        d1_scope = _weekly_trend(pts, 1)
+        d2_scope = _weekly_trend(pts, 2)
+        d3_scope = _weekly_trend(pts, 3)
+        self.assertIn("本周纳入1 个账户", d1_scope)
+        self.assertNotIn("统计口径变化", d2_scope)
+        self.assertIn("市场盈亏", d2_scope)
+        self.assertNotIn("统计口径变化", d3_scope)
+        self.assertIn("股票盈亏", d3_scope)
+
 
 if __name__ == "__main__":
     unittest.main()

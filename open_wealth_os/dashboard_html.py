@@ -3089,18 +3089,20 @@ def _plain_cells(*values):
 
 def _week_boundary(point, drawer):
     info = point.get("insight", {})
-    if point.get("scopeChanged") or info.get("refreshed") or info.get("firstPrice"):
+    if info.get("refreshed") or info.get("firstPrice"):
         return True
     if drawer == 1:
-        return info.get("coverageChanged", False)
+        return bool(point.get("scopeChanged") or info.get("coverageChanged", False))
+    if not info:
+        return bool(point.get("scopeChanged"))
     return any(r["event"] and r["kind"] != "货基" for r in info.get("funds", ()))
 
 
 def _week_context(point, drawer):
     info = point.get("insight", {})
-    if point.get("scopeChanged"):
+    if drawer == 1 and point.get("scopeChanged"):
         added = [r["kind"] for r in info.get("accounts", ()) if r["event"] == "新纳入"]
-        if drawer == 1 and added:
+        if added:
             labels = [k for k in ("房产", "负债") if k in added]
             if "金融账户" in added:
                 labels.append(f'{added.count("金融账户")} 个账户')
@@ -3110,7 +3112,9 @@ def _week_context(point, drawer):
         cnt = (info.get("refreshed") or 0) + (info.get("firstPrice") or 0)
         return f"注：本周 {cnt} 只持仓补齐或刷新报价，不能按单周盈亏解读"
     if _week_boundary(point, drawer):
-        return "注：本周统计项目变化，不能按单周盈亏解读"
+        if drawer != 1 and any(r["event"] == "新纳入" and r["kind"] != "货基" for r in info.get("funds", ())):
+            return "注：本周新增投资/理财项目，非真实涨跌"
+        return "注：本周统计口径变化，非真实涨跌"
     if drawer == 1 and point.get("anomaly"):
         tail = "（部分账户只计持仓，卖出后的现金可能未计入）" if info.get("holdingsOnly") else ""
         return f'注：金融资产异常变动（{_money(point.get("wowFinancialCny"), signed=True)}），请核查{tail}'
