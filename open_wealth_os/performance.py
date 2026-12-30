@@ -338,7 +338,7 @@ def return_attribution(store, trades, actions, flows, snapshots, market, through
     }
 
 
-def annual_performance(store, trades, actions, flows, snapshots, market, through, *, diagnostics=False):
+def annual_performance(store, trades, actions, flows, snapshots, market, through, *, diagnostics=False, legacy_schema=False):
     """Build the annual stock series and cumulative stock, fund and combined summaries."""
     through_day = iso_date(through)
     initial, trades, flows, snapshots = increments(store, through, trades, flows, snapshots)
@@ -450,8 +450,8 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
             "pnl_cny": _money(pnl), "avg_capital_cny": _money(avg),
             "dietz_return": _dietz(begin, pnl, annual_flows, start, end),
             "cum_stock_inflow_cny": _money(stock_net),
-            "cum_fund_inflow_cny": _money(fund_cum_net),
-            "fund_end_nav_cny": _money(fund_year_nav),
+            **({} if legacy_schema else {"cum_fund_inflow_cny": _money(fund_cum_net),
+                                        "fund_end_nav_cny": _money(fund_year_nav)}),
             "cum_xirr": _portfolio_xirr(cum_flows, stock_nav, end, 90) if covered else None,
             "missing_prices": sorted(missing_prices), "missing_fx": sorted(missing_fx | missing_annual),
             "stock_snapshot_dates": snapshot_dates,

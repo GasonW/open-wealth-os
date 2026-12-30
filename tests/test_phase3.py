@@ -65,10 +65,10 @@ class Patrol(Sandbox):
             self.assertEqual(reports[1]["period_key"], "2026-W52")
             self.assertTrue(reports[1]["review_prompts"])
         check = self.fin("check", "--through", "2026-12-23")
-        self.assertIn("fin patrol run --cadence due", check["建议下一步"])
-        self.assertEqual(len(check["需立即关注"]), 3)
+        self.assertNotIn("fin patrol run --cadence due", check["建议下一步"])
+        self.assertEqual(check["需立即关注"], [])
         with patch.object(patrol, "clock", return_value=datetime(2026, 12, 24)):
-            self.assertIn("fin patrol run --cadence due", self.fin("status")["建议下一步"])
+            self.assertNotIn("fin patrol run --cadence due", self.fin("status")["建议下一步"])
         self.assertEqual(self.snapshot(), before)
 
     def test_readonly_with_recovery_journal(self):

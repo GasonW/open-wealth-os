@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -22,7 +24,7 @@ def git_status(path):
     return subprocess.check_output(["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain"])
 
 
-def measure(package, store, day):
+def measure(package, store, day, **report_options):
     def module(name):
         return importlib.import_module(f"{package}.{name}")
 
@@ -33,9 +35,9 @@ def measure(package, store, day):
     navs = module("valuation").account_valuations(*args)
     reports = module("reports")
     hh = reports.household_assets(store, snaps, positions, market, day, valuations=navs)
-    perf = module("performance").annual_performance(*args)
+    perf = module("performance").annual_performance(*args, **report_options)
     audit = module("reconcile_audit").reconcile_audit(trades, flows, snaps, market, day, store=store, actions=actions, performance=perf)
-    series = module("weekly_curve").weekly_household_series(store, day)
+    series = module("weekly_curve").weekly_household_series(store, day, **report_options)
     payload = module("dashboard_html").build_dashboard_payload(
         store, day, hh, [], module("trades").merged_positions(positions), positions, [],
         reports.expense_summary([], market, day[:7] + "-01", day), trades, flows, [], {}, [], market,
@@ -119,6 +121,81 @@ def diffs(left, right, loc=""):
 SAFE_FIELDS = set("all self spouse stocks funds combined cum_net_inflow_cny end_nav_cny total_pnl_cny xirr total_cny verified_cny provisional_cny".split())
 
 
+def copy_source(source, legacy):
+    folders = ("config", "ledger", "wealth_os")
+    if (source / "wealth_os/storage.py").is_file():
+        for name in folders:
+            folder = source / name
+            if folder.is_symlink() or any(p.is_symlink() for p in folder.rglob("*")):
+                raise RuntimeError("回归输入含符号链接")
+            shutil.copytree(folder, legacy / name, ignore=shutil.ignore_patterns("__pycache__", ".*"))
+        return
+    # A migrated data-only instance no longer contains the independent baseline.
+    # Export all three trees from the same pre-migration commit, without a checkout.
+    git = ["git", "--no-optional-locks", "-C", str(source)]
+    deleted = subprocess.check_output(git + ["log", "-1", "--diff-filter=D", "--format=%H",
+                                             "--", "wealth_os/storage.py"], text=True).strip()
+    if not deleted:
+        raise RuntimeError("未找到迁移前的独立引擎，请提供包含旧引擎的只读仓库")
+    ref = subprocess.check_output(git + ["rev-parse", deleted + "^"], text=True).strip()
+    print("Pre-migration baseline", ref[:12])
+    export(source, ref, legacy, *folders)
+
+
+def export(repo, ref, legacy, *folders):
+    git = ["git", "--no-optional-locks", "-C", str(repo)]
+    raw = subprocess.check_output(git + ["archive", "--format=zip", ref, "--", *folders])
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            target = legacy / entry.filename
+            if (entry.external_attr >> 16 & 0o170000) == 0o120000 or not target.resolve().is_relative_to(legacy):
+                raise RuntimeError("回归输入包含不安全路径")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(entry))
+
+
+def compare(baseline, candidate, day):
+    failed = False
+    if not baseline["account_totals"] or not baseline["positions"] or not baseline["weekly_household_series"]:
+        raise RuntimeError("回归来源缺少账户、持仓或周度记录")
+    print("Frozen", day)
+    for key, expected in baseline.items():
+        differences = list(diffs(expected, candidate[key]))
+        failed |= bool(differences)
+        print(key, len(expected or []), "FAIL" if differences else "PASS Δ=0.00", len(differences))
+        for item in differences:
+            print("  ", *item)
+    return failed
+
+
+def compare_production(source, root, day):
+    # Pin the last pre-0.2 engine. Compare the full current schema and default
+    # mark-to-market policy on two separate copies of the migrated ledger.
+    ref = "f13e3a3f7f996b3f721325262567ad0cb48a1568"
+    print("Production baseline", ref[:12])
+    export(ROOT, ref, root, "open_wealth_os")
+    (root / "open_wealth_os").rename(root / "prior_engine")
+    sys.path.insert(0, str(root))
+    outputs = []
+    for package in ("prior_engine", "open_wealth_os"):
+        data = root / (package + "_data")
+        export(source, "HEAD", data, "config", "ledger")
+        vault = data / "vault"
+        vault.mkdir()
+        path = data / "config/household.json"
+        cfg = json.loads(path.read_text())
+        cfg.update(obsidian_root="", git_sync=dict(enabled=False, auto_push=False))
+        path.write_text(json.dumps(cfg))
+        os.environ.update(WEALTH_OS_HOME=str(data), WEALTH_OS_VAULT=str(vault))
+        storage = importlib.import_module(package + ".storage")
+        store = storage.Store(data, vault=vault)
+        assert store.vault == vault and store.mirror_vault is None
+        outputs.append(measure(package, store, day)[0])
+    return compare(*outputs, day)
+
+
 def verify(source, day, mapping=None):
     source = source.resolve()
     before = git_status(source)
@@ -129,11 +206,7 @@ def verify(source, day, mapping=None):
         with tempfile.TemporaryDirectory(prefix="parity-") as temp:
             root = Path(temp).resolve()
             legacy, migrated = root / "legacy", root / "migrated"
-            for name in ("config", "ledger", "wealth_os"):
-                folder = source / name
-                if folder.is_symlink() or any(p.is_symlink() for p in folder.rglob("*")):
-                    raise RuntimeError("回归输入含符号链接")
-                shutil.copytree(folder, legacy / name, ignore=shutil.ignore_patterns("__pycache__", ".*"))
+            copy_source(source, legacy)
             local = legacy / "vault"
             local.mkdir()
             for name in ("settings.yaml", "settings.json", "household.json"):
@@ -156,16 +229,11 @@ def verify(source, day, mapping=None):
             (migrated / "config/migration.json").write_text(json.dumps(rules))
             new = migrate_legacy_workspace(migrated)
             assert new.vault == migrated / "vault" and new.mirror_vault is None
-            candidate, _ = measure("open_wealth_os", new, day)
-            if not baseline["account_totals"] or not baseline["positions"] or not baseline["weekly_household_series"]:
-                raise RuntimeError("回归来源缺少账户、持仓或周度记录")
-            print("Frozen", day)
-            for key, expected in baseline.items():
-                differences = list(diffs(expected, candidate[key]))
-                failed |= bool(differences)
-                print(key, len(expected or []), "FAIL" if differences else "PASS Δ=0.00", len(differences))
-                for item in differences:
-                    print("  ", *item)
+            new.settings["valuation_basis"] = "last_verified"
+            candidate, _ = measure("open_wealth_os", new, day, legacy_schema=True)
+            failed = compare(baseline, candidate, day)
+            if (source / ".wealth-os.json").is_file() and not (source / "wealth_os/storage.py").exists():
+                failed |= compare_production(source, root, day)
     finally:
         if git_status(source) != before:
             raise RuntimeError("旧仓库状态发生变化")

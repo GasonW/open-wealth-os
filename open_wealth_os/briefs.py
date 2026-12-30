@@ -139,7 +139,7 @@ def active_summary(rows):
     return open_rows, ranked, total
 
 
-def status(store, through):
+def status(store, through, *, verbose=False):
     from .weekly_curve import weekly_household_series
     from .workflows import health_gate
 
@@ -188,7 +188,7 @@ def status(store, through):
                    "结余": plain_number(totals["income"] - totals["expense"]), "笔数": count, "缺汇率": len(missing)},
         "进行中决策卡": {"总数": len(active), "摘要": [[p["plan_id"], p["title"][:44], p["status"]] for p in active[:2]]},
         "主动信号": {"总数": len(signals), "摘要": [f'{s["类别"]} · {s["说明"]}'[:75] for s in signals[:3]]},
-        "核心命令速查": COMMANDS,
+        **({"核心命令速查": COMMANDS} if verbose else {}),
     }
 
 

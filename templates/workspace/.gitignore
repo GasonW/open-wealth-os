@@ -31,3 +31,6 @@ id_ed25519*
 *.keystore
 .git-credentials
 /config/integrations.local.json
+
+/家庭财务看板.html
+/月度看板/

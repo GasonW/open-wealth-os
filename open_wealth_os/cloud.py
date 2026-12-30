@@ -224,12 +224,7 @@ def _build_windows_fresh_subprocess(
 
 
 def _build_windows(store, week: str, month: str, extra_months: list[str] | None = None, *, baselines=None) -> list[str]:
-    warnings = []
-    months = sorted({m for m in (extra_months or []) if m and m != month})
-    for m in months:
-        warnings.extend(build(store, week, m)["同步告警"])
-    warnings.extend(build(store, week, month, baselines=baselines)["同步告警"])
-    return list(dict.fromkeys(warnings))
+    return build(store, week, month, baselines=baselines, extra_months=extra_months)["同步告警"]
 
 
 def _stage_and_commit(root, message: str, *, auto: bool) -> bool:
@@ -275,6 +270,7 @@ def cloud_sync(
     message: str | None = None,
     auto_paths_only: bool = False,
     extra_months: list[str] | None = None,
+    rebuild: bool = True,
 ) -> dict:
     if not sync_enabled(store, auto):
         return {"已推送远端": False, "同步告警": [], "说明": "未启用 Git 同步"}
@@ -283,7 +279,7 @@ def cloud_sync(
         return _cloud_sync(
             store, auto, message, warnings,
             stage_auto_only=auto or auto_paths_only,
-            extra_months=extra_months,
+            extra_months=extra_months, rebuild=rebuild,
         )
     except (FinanceError, OSError) as exc:
         if str(exc) not in warnings:
@@ -295,7 +291,7 @@ def cloud_sync(
             _notify(warnings[0])
 
 
-def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False, extra_months: list[str] | None = None):
+def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False, extra_months: list[str] | None = None, rebuild=True):
     root = store.root
     week, month = _current_window()
 
@@ -303,7 +299,10 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
     # a local commit before rebase so a conflict never drops uncommitted rows.
     if not _has_dirty_auto_paths(root):
         pre_pull(store, push_mode="auto" if auto else "force")
-    warnings.extend(_build_windows(store, week, month, extra_months))
+    if rebuild:
+        warnings.extend(_build_windows(store, week, month, extra_months))
+    else:
+        warnings.extend(sync_store(store).warnings)
     baselines = {MANIFEST: json.loads((root / MANIFEST).read_text())}
     remote_proc = _git(root, "remote", "get-url", "origin", check=False)
     if remote_proc.returncode != 0:
@@ -349,7 +348,9 @@ def _cloud_sync(store, auto, message, warnings, *, stage_auto_only: bool = False
             # Reconcile the newly pulled files against the pre-pull Obsidian contents.
             # If wealth_os Python modules changed on remote, spawn a fresh interpreter so old
             # in-memory code never overwrites newly shipped dashboard HTML.
-            if code_updated and (root / "open_wealth_os" / "cloud.py").is_file():
+            if not rebuild:
+                updated = sync_store(store, baselines=baselines).warnings
+            elif code_updated and (root / "open_wealth_os" / "cloud.py").is_file():
                 updated = _build_windows_fresh_subprocess(store, week, month, extra_months, baselines=baselines)
             else:
                 updated = _build_windows(store, week, month, extra_months, baselines=baselines)
@@ -391,6 +392,7 @@ def post_write_sync(
     message: str,
     push_mode: str = "auto",
     extra_months: list[str] | None = None,
+    rebuild: bool = True,
 ) -> dict | None:
     """Rebuild dashboards, commit ledger/vault changes, and push to the configured branch after a CLI write."""
     if push_mode == "off" or not sync_enabled(store, push_mode == "auto"):
@@ -411,7 +413,7 @@ def post_write_sync(
             auto=False,
             message=message,
             auto_paths_only=True,
-            extra_months=extra_months,
+            extra_months=extra_months, rebuild=rebuild,
         )
     except (FinanceError, OSError) as exc:
         if push_mode == "force":

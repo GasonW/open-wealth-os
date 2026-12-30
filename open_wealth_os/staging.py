@@ -304,7 +304,8 @@ def commit(store, batch, backup, *, build=False, **flags):
     if build:
         from .reports import build as rebuild
         try:
-            result["build"] = rebuild(store)
+            months = {r["date"][:7] for r in records.get("expenses", [])}
+            result["build"] = rebuild(store, extra_months=months)
         except (OSError, ValueError) as exc:
             result["build_error"] = f"账本已提交，请勿重复入账。看板生成失败 {exc}"
     from .insight import build_feedback

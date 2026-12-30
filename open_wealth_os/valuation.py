@@ -277,6 +277,8 @@ def account_valuations(store, trades, actions, flows, snapshots, market, through
             value.calculated_nav_cny = value.reported_nav_cny
         same_day_required = (
             mode == "full_ledger" and value.has_capital_flows and value.calculated_nav_cny is not None
+            # Explicit legacy statement replay. Normal full ledgers mark to market.
+            and not (store and store.settings.get("valuation_basis") == "last_verified")
         )
         value.uses_snapshot = bool(row and not value.snapshot_stale and (
             row["date"] == through if same_day_required

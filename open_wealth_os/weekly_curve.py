@@ -333,6 +333,7 @@ def weekly_household_series(
     snapshots=None,
     market=None,
     explain=False,
+    legacy_schema=False,
 ) -> dict:
     """Compute deterministic weekly household net-worth, investment, and cumulative-PnL progression."""
     from .market import MarketData
@@ -512,8 +513,9 @@ def weekly_household_series(
             "scopeNote": scope_note,
             "anomaly": anomaly,
             "anomalyNote": anomaly_note,
-            "pendingGaps": pt_gaps,
         }
+        if not legacy_schema:
+            point["pendingGaps"] = pt_gaps
         if explain:
             inputs = (pt_day, hh["accounts"], equity, funds)
             point["insight"] = _explain(store, prev_inputs, inputs)

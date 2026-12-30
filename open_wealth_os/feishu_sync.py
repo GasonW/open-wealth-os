@@ -193,7 +193,7 @@ def synchronize(store, cfg, args):
         names = []
     local = {n: local_rows(store, n) for n in names}
     info = health({n: len(rows) for n, rows in local.items()}, cfg)
-    path = store.root / "reports/dashboard.html"
+    path = getattr(args, "dashboard_path", store.root / "reports/dashboard.html")
     upload = pushing and path.is_file()
     info.update(dry_run=args.dry_run, operation=args.operation, dashboard=upload,
                 transport=transport(cfg).__name__, tables=names)

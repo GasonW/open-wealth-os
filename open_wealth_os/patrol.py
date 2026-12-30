@@ -156,8 +156,14 @@ def due(cfg, state, now):
 
 
 def overdue(store, today):
+    cfg, state = configuration(store), read_state(store)
+    if cfg == DEFAULTS and not state["periods"]:
+        from .onboarding import evidence
+        if (not any(row["date"] <= str(today) for row in store.read("expenses"))
+                and not evidence(store, str(today))):
+            return []
     now = clock(None if today == date.today() else today)
-    return [f"{name} {p}" for name, p in due(configuration(store), read_state(store), now) if name != "daily"]
+    return [f"{name} {p}" for name, p in due(cfg, state, now) if name != "daily"]
 
 
 def report(name, key, day, cfg, evaluated):

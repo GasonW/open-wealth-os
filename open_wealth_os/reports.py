@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from . import home, notes, updater
 from .dashboard_html import build_dashboard_payload, render_dashboard_html
 from .freshness import freshness_report
 from .i18n import (
@@ -286,6 +287,18 @@ def household_assets(store, rows, positions, market, through, *, valuations=None
     return summary
 
 
+def vault_reports(store):
+    # Legacy workspaces predate the marker and expect the numbered report tree.
+    return bool(store.mirror_vault or store.settings.get("obsidian_root")
+                or not (store.root / ".wealth-os.json").is_file())
+
+
+def month_keys(store):
+    if vault_reports(store):
+        return period_keys(store.vault, 0, include_legacy=False)
+    return period_keys(store.root, 0, include_legacy=False, plain=True)
+
+
 def current(store, data, market, through):
     trades, actions, flows = (store.read(name) for name in ("trades", "corporate_actions", "cashflows"))
     positions, cash = portfolio(trades, actions, flows, market, through, store=store)
@@ -296,19 +309,43 @@ def current(store, data, market, through):
                               diagnostics=(store.state / "onboarding.json").exists())
     payload = dashboard_data(store, data, market, through, positions, gaps, cards, trades, flows, cash,
                              performance=perf)
-    archives = [
-        (key, title, f"{folder}/{key}_{title}.html")
-        for index, (folder, title, _, _) in enumerate(PERIOD_REPORTS)
-        for key in sorted(period_keys(store.vault, index, include_legacy=False), reverse=True)
-    ]
-    payload["periodArchives"] = archives
-    atomic_write(store.root / "reports/dashboard.html",
-                 render_dashboard_html(payload, report_prefix=f"../vault/{REPORTS}/"))
+    from .diagnose import liquidity
+    from .patrol import configuration, next_slot
+    now = datetime.now()
+    schedules = configuration(store)["schedules"]
+    next_due = min((next_slot(name, item, now) for name, item in schedules.items() if item["enabled"]), default="")
+    valid = [row for row in data["asset_snapshots"] if row["date"] <= through]
+    payload.update(
+        generatedAt=now.strftime("%Y-%m-%d %H:%M"), versionHint=updater.hint(),
+        nextPatrol=next_due[:16].replace("T", " "), analyses=notes.entries(store, limit=5, content=True),
+        liquidity=liquidity(store.config("cashflow_policy"), payload, data["expenses"], market, through),
+        hasProvident=any("公积金" in (row["note"] + account_label(row["account_id"], store))
+                          or "provident" in row["account_id"].lower() for row in valid),
+        hasProperty=any(row["type"] == "property" or (row["type"] == "liability" and
+                        any(word in row["note"] for word in ("房贷", "住房贷款"))) for row in valid),
+        hasSecurities=any(row["type"] == "holding" for row in valid),
+    )
+    in_vault = vault_reports(store)
+    folder, title, _, _ = PERIOD_REPORTS[0]
+    payload["periodArchives"] = [(key, title, f"{folder if in_vault else home.MONTHS}/{key}_{title}.html")
+                                 for key in sorted(month_keys(store), reverse=True)]
+    prefix = f"vault/{REPORTS}/"
+    atomic_write(store.root / home.NAME, render_dashboard_html(
+        payload, report_prefix=prefix, archive_prefix=prefix if in_vault else ""))
+    if in_vault:
+        atomic_write(store.root / "reports/dashboard.html",
+                     render_dashboard_html(payload, report_prefix="../" + prefix))
+    else:
+        home.compatibility_link(store)
+    # Identical builds within one minute still acknowledge changed input files.
+    if not home.metadata(store)["是否最新"]:
+        os.utime(store.root / home.NAME, None)
     if (store.state / "onboarding.json").exists():
         from .onboarding import onboard
         onboard(store, through=through, performance=perf)
-    write_generated(store.vault / REPORTS / "财务看板.html", render_dashboard_html(payload))
-    mirror_generated_views(store)
+    if in_vault:
+        write_generated(store.vault / REPORTS / "财务看板.html", render_dashboard_html(payload))
+        mirror_generated_views(store)
 
 
 def dashboard_data(store, data, market, through, positions, gaps, cards, trades, flows, cash=None, *,
@@ -373,13 +410,13 @@ def windows(week, month):
     )
 
 
-def period_keys(vault_root, index, *, include_legacy=True):
+def period_keys(vault_root, index, *, include_legacy=True, plain=False):
     folder, title, legacy, window = PERIOD_REPORTS[index]
     suffixes = [f"_{title}.html"]
     if include_legacy:
         suffixes.append(f"_{legacy}.md")
     keys = set()
-    directory = vault_root / REPORTS / folder
+    directory = vault_root / home.MONTHS if plain else vault_root / REPORTS / folder
     for path in directory.iterdir() if directory.is_dir() else ():
         if not path.is_file():
             continue
@@ -426,13 +463,15 @@ def cleanup_obsolete_markdown_views(vault_root):
             directory.rmdir()
 
 
-def build(store, week=None, month=None, today=None, *, baselines=None):
+def build(store, week=None, month=None, today=None, *, baselines=None, extra_months=()):
     today = today or date.today()
     month = month or today.isoformat()[:7]
     windows_to_build = list(windows(week, month))
-    vaults = tuple(filter(None, (store.vault, store.mirror_vault)))
+    in_vault = vault_reports(store)
+    vaults = tuple(filter(None, (store.vault, store.mirror_vault))) if in_vault else ()
     for index in range(len(PERIOD_REPORTS)):
-        keys = {key for vault in vaults for key in period_keys(vault, index)}
+        keys = {key for vault in vaults for key in period_keys(vault, index)} if in_vault else month_keys(store)
+        keys.update(extra_months or ())
         for key in sorted(keys - {windows_to_build[index][0]}):
             windows_to_build.append(windows(None, key)[0])
     data = sync(store, baselines=baselines)
@@ -444,7 +483,9 @@ def build(store, week=None, month=None, today=None, *, baselines=None):
     trades, actions, flows = (store.read(name) for name in ("trades", "corporate_actions", "cashflows"))
     cards = inventory(store)
 
-    dashboards = [str(store.root / "reports/dashboard.html"), str(store.vault / REPORTS / "财务看板.html")]
+    dashboards = [str(store.root / home.NAME)]
+    if in_vault:
+        dashboards.extend([str(store.root / "reports/dashboard.html"), str(store.vault / REPORTS / "财务看板.html")])
     # Sort oldest -> newest so newer statements get strictly newer mtime (newest-first in Obsidian mtime sort)
     ordered_windows = sorted(windows_to_build, key=lambda item: (item[3], item[0]))
     base_ts = int(datetime.now().timestamp()) - len(ordered_windows) * 2
@@ -457,7 +498,10 @@ def build(store, week=None, month=None, today=None, *, baselines=None):
             store, data, market, cutoff, positions, gaps, cards, trades, flows, cash,
             period=(key, title[:2], start_str),
         )
-        target = store.vault / REPORTS / folder / f"{key}_{title}.html"
+        directory = store.vault / REPORTS / folder if in_vault else store.root / home.MONTHS
+        target = directory / f"{key}_{title}.html"
+        if not in_vault:
+            payload["homeName"] = home.NAME
         back_prefix = "../" * (folder.count("/") + 1)
         write_generated(target, render_dashboard_html(payload, report_prefix=back_prefix))
         if target.exists():
@@ -485,4 +529,5 @@ def build(store, week=None, month=None, today=None, *, baselines=None):
         "月": month,
         "同步告警": data.warnings,
         "HTML看板": dashboards,
+        "首页": home.metadata(store),
     }

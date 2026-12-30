@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import remote_sync, workspace, patrol, feishu_sync, scheduler
+from . import remote_sync, workspace, patrol, feishu_sync, scheduler, home, notes, updater
 from .accounts import KINDS, MODES
 from .cloud import pre_pull, post_write_sync
 from .diagnose import diagnose
@@ -17,6 +17,11 @@ EXTENSIONS = {"patrol": patrol, "schedule": scheduler, "feishu": feishu_sync}
 COMMANDS = {*EXTENSIONS, "member", "account", "asset", "config", "onboard", "stage", "diagnose", "insight", "remote", "connect-card"}
 
 
+def build_flags(parser):
+    parser.add_argument("--build", action=argparse.BooleanOptionalAction, default=True,
+                        help="写入后刷新看板，批量脚本可用 --no-build")
+
+
 def register(cmd):
     def group(key):
         return cmd.add_parser(key).add_subparsers(dest="operation", required=True)
@@ -27,6 +32,26 @@ def register(cmd):
     init.add_argument("dir", type=Path)
     init.add_argument("--set-default", action="store_true")
     init.add_argument("--demo", action="store_true")
+    init.add_argument("--obsidian", type=Path)
+    cmd.add_parser("version").add_argument("--check", action="store_true")
+    upgrade = cmd.add_parser("upgrade")
+    upgrade.add_argument("--check", action="store_true", help="只检查，不更新")
+    upgrade.add_argument("--force-notify", action="store_true", help="忽略提醒间隔")
+    launch = cmd.add_parser("open")
+    launch.add_argument("--tab", choices=home.TABS, default=home.TABS[0])
+    launch.add_argument("--no-browser", action="store_true")
+    publish = group("home").add_parser("publish")
+    publish.add_argument("--to", required=True, choices=("icloud", "feishu"))
+    publish.add_argument("--icloud-dir", type=Path)
+    publish.add_argument("--dry-run", action="store_true")
+    archive = group("note")
+    archive.add_parser("list")
+    save = archive.add_parser("save")
+    save.add_argument("--title", required=True)
+    save.add_argument("--category", choices=notes.CATEGORIES, default="研究")
+    save.add_argument("--summary", default="")
+    save.add_argument("--file", type=Path)
+    build_flags(save)
     ws = group("workspace")
     ws.add_parser("current")
     ws.add_parser("use").add_argument("dir", type=Path)
@@ -59,6 +84,9 @@ def register(cmd):
                     p.add_argument("--" + field, action=argparse.BooleanOptionalAction)
     cfg = group("config")
     cfg.add_parser("show")
+    update = cfg.add_parser("set-update")
+    update.add_argument("--mode", choices=updater.MODES, required=True)
+    update.add_argument("--interval-hours", type=int)
     for key in ("set-modules", "set-benchmarks"):
         cfg.add_parser(key).add_argument("values", nargs="+")
     profile = cfg.add_parser("set-profile")
@@ -85,7 +113,8 @@ def register(cmd):
         p = batch.add_parser(operation)
         p.add_argument("batch_id")
         if operation == "commit":
-            for option in ("skip-pre-opening", "skip-duplicates", "build"):
+            build_flags(p)
+            for option in ("skip-pre-opening", "skip-duplicates"):
                 p.add_argument("--" + option, action="store_true")
     cmd.add_parser("diagnose").add_argument("--through", type=iso_date)
     ins = cmd.add_parser("insight")
@@ -112,7 +141,13 @@ def register(cmd):
 
 def bootstrap(args):
     if args.command == "init":
-        return workspace.initialize(args.dir, args.demo, args.set_default)
+        return workspace.initialize(args.dir, args.demo, args.set_default, args.obsidian)
+    if args.command == "version":
+        return updater.version(refresh=args.check)
+    if args.command == "upgrade":
+        return updater.version(refresh=True, upgrade=not args.check, force_notify=args.force_notify)
+    if args.command == "config" and args.operation == "set-update":
+        return updater.configure(args.mode, args.interval_hours)
     if args.command == "workspace":
         if args.operation == "use":
             return workspace.set_default(args.dir)
@@ -164,7 +199,8 @@ def dispatch(store, args, mode):
     else:
         result = workspace.configure(store, args)
     if write and result.get("status") != "blocked":
-        synced = post_write_sync(store, message=f"chore: {key} {op}", push_mode=mode)
+        synced = post_write_sync(store, message=f"chore: {key} {op}", push_mode=mode,
+                                 rebuild=getattr(args, "build", True))
         if synced is not None:
             result["云端同步"] = synced
     return result

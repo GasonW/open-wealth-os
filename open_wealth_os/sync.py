@@ -143,8 +143,6 @@ def policy_detail(row, vaults, pending, outputs):
     if not any((vault / relative).is_file() for vault in vaults):
         template = POLICY_DETAILS / "_保单记录模板.md"
         path = next((vault / template for vault in vaults if (vault / template).is_file()), None)
-        if path is None:
-            raise FinanceError(f"缺少保单详情模板 {template}")
         values = {
             "保单 ID": row["id"], "被保人及投保人": row["member"],
             "险种、产品、保险公司": f"{row['category']} / {row['product']}",
@@ -152,8 +150,10 @@ def policy_detail(row, vaults, pending, outputs):
             "年保费及币种": f"{row['annual_premium']} {row['currency']}" if row["annual_premium"] else "",
             "状态与保障缺口": " / ".join(filter(None, (row["status"], row["gap"]))),
         }
+        form = path.read_text() if path else (
+            "# 保单详情\n\n| 项目 | 内容 |\n| --- | --- |\n" + "".join(f"| {key} | |\n" for key in values))
         content = re.sub(r"^\| ([^|]+?) \| \|$", lambda m: f"| {m[1]} | {md_cell(values.get(m[1], ''))} |",
-                         path.read_text(), flags=re.M)
+                         form, flags=re.M)
         for vault in vaults:
             outputs[vault / relative] = content
     link = quote(relative.relative_to(HOUSEHOLD).as_posix(), safe="/", encoding="utf-8")

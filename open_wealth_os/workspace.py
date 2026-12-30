@@ -33,7 +33,7 @@ def set_default(root):
     return {"workspace": str(root)}
 
 
-def initialize(directory, demo=False, use=False):
+def initialize(directory, demo=False, use=False, obsidian=None):
     from .onboarding import onboard
     from .reports import build
 
@@ -42,14 +42,24 @@ def initialize(directory, demo=False, use=False):
         raise FinanceError("初始化需要一个空目录")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     shutil.copytree(TEMPLATE, root, dirs_exist_ok=True)
-    store = Store(root)
+    if obsidian:
+        from .storage import REPORTS, INVEST, HOUSEHOLD, SYSTEM
+        obsidian = obsidian.expanduser().resolve()
+        for folder in (REPORTS, INVEST, HOUSEHOLD, SYSTEM):
+            (obsidian / folder).mkdir(parents=True, exist_ok=True)
+        landing = obsidian / "00_首页.md"
+        if not landing.exists():
+            atomic_write(landing, "# 家庭财务\n\n[[01_财务看板/财务看板.html|家庭财务看板]]\n")
+        settings = root / "config/household.json"
+        write_json(settings, json.loads(settings.read_text()) | {"obsidian_root": str(obsidian)})
+    store = Store(root, vault=obsidian)
     result = dict(workspace=str(root), demo=demo)
     with store.lock():
         if demo:
             seed_demo(store)
         onboard(store, "status")
-        if demo:
-            result["build"] = build(store)
+        result["build"] = build(store)
+        result["首页"] = result["build"]["首页"]
     if use:
         set_default(root)
     return result

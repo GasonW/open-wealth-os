@@ -340,7 +340,7 @@ def sync_statements_workflow(
             synced = post_write_sync(
                 store,
                 message=f"chore(statement): 导入 {import_report['文件导入']} 份结单并自动核验快照",
-                push_mode=push_mode,
+                push_mode=push_mode, rebuild=rebuild,
             )
         else:
             synced = {"状态": "无新增结单变更，无需推送", "已推送远端": False}

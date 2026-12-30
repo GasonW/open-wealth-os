@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-from . import commands
+from . import commands, home, notes, updater
 from .briefs import context, dictionary, redteam, status
 from .cashflow_review import cashflow_review
 from .cloud import cloud_sync, post_write_sync, pre_pull
@@ -72,7 +72,9 @@ def parser():
     context=cmd.add_parser("context")
     context.add_argument("--ticker")
     context.add_argument("--full", action="store_true")
-    cmd.add_parser("status")
+    status_cmd = cmd.add_parser("status")
+    status_cmd.add_argument("--card", action="store_true")
+    status_cmd.add_argument("--verbose", action="store_true")
     check_cmd = cmd.add_parser("check", help="统一系统健康与审计门禁检查（返回阻断项与下一步命令）")
     check_cmd.add_argument("--through", type=iso_date)
     wf_cmds = cmd.add_parser("workflow", help="Agent 友好的单命令确定性工作流").add_subparsers(dest="workflow_command", required=True)
@@ -127,12 +129,10 @@ def parser():
     expense.add_argument("--currency", default="CNY")
     expense.add_argument("--account", default="")
     expense.add_argument("--id", default="")
-    expense.add_argument("--build", action="store_true", help="写入后立即刷新月度汇总与 HTML 看板")
     _add_push_flags(expense)
     exp_batch = exp_cmds.add_parser("batch")
     exp_batch.add_argument("payload", nargs="?", default="-", help="JSON 数组或 JSONL；省略或 '-' 时从标准输入读取")
     exp_batch.add_argument("--file", type=Path, help="从文件读取 JSON 数组或 JSONL")
-    exp_batch.add_argument("--build", action="store_true", help="写入后立即刷新月度汇总与 HTML 看板")
     _add_push_flags(exp_batch)
     snapshot = cmd.add_parser("snapshot").add_subparsers(required=True).add_parser("add")
     for flag in ("account", "type", "amount"):
@@ -242,6 +242,8 @@ def parser():
     trade.add_argument("--source",default="手工录入")
     trade.add_argument("--note",default="")
     _add_push_flags(trade)
+    for writer in (expense, exp_batch, snapshot, policy, trade):
+        commands.build_flags(writer)
     pdf=cmd.add_parser("reconcile-pdf",aliases=["reconcile"])
     pdf.add_argument("path",type=Path,nargs="?",default=None)
     pdf.add_argument("--account")
@@ -313,8 +315,7 @@ def _rebuild_for_months(store, today, dates):
     year, week, _ = today.isocalendar()
     cur_week = f"{year}-W{week:02d}"
     cur_month = today.isoformat()[:7]
-    for month in sorted({d[:7] for d in dates} | {cur_month}):
-        build(store, cur_week, month, today)
+    build(store, cur_week, cur_month, today, extra_months={d[:7] for d in dates})
 
 
 def run(store,args):
@@ -421,7 +422,17 @@ def run(store,args):
         synced = post_write_sync(store, message="chore(alias): 更新共享别名映射", push_mode=push_mode)
         return res | ({"云端同步": synced} if synced is not None else {})
     if command == "status":
-        return status(store, today.isoformat())
+        return status(store, today.isoformat(), verbose=args.verbose)
+    if command == "open":
+        return home.open_home(store, args.tab, args.no_browser)
+    if command == "home":
+        return home.publish(store, args)
+    if command == "note":
+        if args.operation == "list":
+            return {"items": notes.entries(store)}
+        body = args.file.read_text(encoding="utf-8-sig") if args.file else (
+            "" if sys.stdin.isatty() else sys.stdin.read())
+        return notes.save(store, args.title, args.category, args.summary, body)
     if command == "check":
         return health_gate(store, (args.through or today).isoformat())
     if command == "workflow":
@@ -508,11 +519,9 @@ def run(store,args):
             synced = post_write_sync(
                 store,
                 message=f"chore(expense): 批量记录 {len(records)} 笔收支",
-                push_mode=push_mode,
+                push_mode=push_mode, rebuild=args.build,
                 extra_months=months,
             )
-            if getattr(args, "build", False) and (synced is None or not synced.get("已推送远端")):
-                _rebuild_for_months(store, today, [r["date"] for r in records])
             out = {"写入笔数": len(records), "记录": records}
             if data.warnings:
                 out["同步告警"] = data.warnings
@@ -531,11 +540,9 @@ def run(store,args):
         synced = post_write_sync(
             store,
             message=f"chore(expense): 记录{kind_cn} {record['note'][:24]} {record['amount']} {record['currency']}",
-            push_mode=push_mode,
+            push_mode=push_mode, rebuild=args.build,
             extra_months=[record["date"][:7]],
         )
-        if getattr(args, "build", False) and (synced is None or not synced.get("已推送远端")):
-            _rebuild_for_months(store, today, [record["date"]])
         out = dict(record)
         if data.warnings:
             out["同步告警"] = data.warnings
@@ -556,7 +563,8 @@ def run(store,args):
         synced = post_write_sync(
             store,
             message=f"chore(snapshot): 更新快照 {record['account_id']} {record['type']}",
-            push_mode=push_mode,
+            extra_months=[record["date"][:7]],
+            push_mode=push_mode, rebuild=args.build,
         )
         out = dict(record)
         if data.warnings:
@@ -578,7 +586,7 @@ def run(store,args):
         synced = post_write_sync(
             store,
             message=f"chore(policy): 更新保单 {record['member']} {record['product'][:20]}",
-            push_mode=push_mode,
+            push_mode=push_mode, rebuild=args.build,
         )
         out = dict(data.upserted)
         if data.warnings:
@@ -629,16 +637,16 @@ def run(store,args):
                      broker_order_id=args.broker_order_id,source=args.source,reason=args.note,
                      verification_status="provisional_manual")
         rows,summary=reconcile(store,store.read("trades"),[row])
-        data=sync(store)
+        sync(store)
         with store.transaction("trades", "corporate_events"):
             store.write("trades", rows)
             reconcile_events(store)
         mirror(store)
-        current(store,data,MarketData(store.read("fx_rates"),store.read("price_quotes")),today.isoformat())
         synced = post_write_sync(
             store,
             message=f"chore(trade): 记录成交 {row['side']} {row['code']}",
-            push_mode=push_mode,
+            extra_months=[row["trade_date"][:7]],
+            push_mode=push_mode, rebuild=args.build,
         )
         out = {"记录": row["id"], **summary, "审计门禁": post_write_summary(store, today)}
         if synced is not None:
@@ -693,6 +701,26 @@ def main():
     return _run_cli(parser().parse_args(rest, namespace=options))
 
 
+def _with_home(store, args, result):
+    command = args.command
+    writing = command in {"expense", "snapshot", "policy", "trade"} or (
+        command == "note" and args.operation == "save")
+    if writing and args.build and not result.get("云端同步", {}).get("已推送远端"):
+        dates = [r["date"] for r in result["记录"]] if command == "expense" and args.expense_command == "batch" else []
+        if command == "trade":
+            dates.append(parse_date(args.date, date.today(), date_aliases=store.date_aliases))
+        elif result.get("date"):
+            dates.append(result["date"])
+        try:
+            _rebuild_for_months(store, date.today(), dates)
+        except (OSError, ValueError) as exc:
+            result["build_error"] = f"已保存，请勿重复写入。看板生成失败 {exc}"
+    if (writing or command in {"status", "check", "workflow"}
+            or (command == "stage" and args.operation == "commit")):
+        result["首页"] = home.metadata(store)
+    return result
+
+
 def _run_cli(args):
     try:
         result = commands.bootstrap(args)
@@ -702,7 +730,13 @@ def _run_cli(args):
             store = Store(args.workspace, vault=args.vault, readonly=readonly)
             with store.lock(timeout=20):
                 store.reload_config()
-                result = run(store, args)
+                result = _with_home(store, args, run(store, args))
+            if args.command in {"status", "check"}:
+                update = updater.automatic()
+                if update:
+                    result["版本更新"] = update
+                if getattr(args, "card", False):
+                    result["状态卡"] = home.card(result)
         compact = args.command in {"status", "dict", "redteam", "context"} and not getattr(args, "full", False)
         print(json.dumps(result, ensure_ascii=False, default=str, indent=None if compact else 2,
                          separators=(",", ":") if compact else None))
