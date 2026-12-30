@@ -59,7 +59,8 @@ def configure(mode, hours=None):
 def _git(*args, timeout=3, raw=False):
     # Never follow a repository override inherited from e.g. a workspace Git hook.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=2")
+    connect_timeout = max(2, min(8, int(timeout) - 1))
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND=f"ssh -o BatchMode=yes -o ConnectTimeout={connect_timeout}")
     output = subprocess.run(
         ["git", *args], cwd=ENGINE_ROOT, env=env, check=True, timeout=timeout,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=not raw,
@@ -169,8 +170,9 @@ def check(*, manual=False, check_only=False, force_notify=False):
             cached.update(last_checked_at=stamp, checked_ok=False)
             _save("update_state.json", cached)
             head = _git("rev-parse", "HEAD")
-            deadline = time.monotonic() + 3
-            _git("fetch", "origin", "main", "--quiet")
+            budget = 15 if manual else 3
+            deadline = time.monotonic() + budget
+            _git("fetch", "origin", "main", "--quiet", timeout=budget)
             remote = _git("rev-parse", "FETCH_HEAD")
             available = bool(int(_git("rev-list", "--count", f"{head}..{remote}")))
             cached.update(latest_commit=remote, latest_version=_version(remote),

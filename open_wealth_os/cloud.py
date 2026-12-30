@@ -13,12 +13,18 @@ from .storage import FinanceError
 from .sync import sync as sync_store
 from .vault_bridge import MANIFEST, is_generated_file, is_obsolete_markdown, write_sync_notice
 
-AUTO_PATHS = (".gitignore", ".wealth-os.json", "ledger", "vault", "reports/dashboard.html", "archive_mirror", "config")
+AUTO_PATHS = (
+    ".gitignore", ".wealth-os.json", "ledger", "vault",
+    "家庭财务看板.html", "月度看板", "notes",
+    "reports/dashboard.html", "archive_mirror", "config",
+)
 SENSITIVE_SUFFIXES = (".pdf", ".xlsx", ".xls", ".mp4", ".key", ".pem", ".env")
 GENERATED_GIT_PREFIXES = (
     "ledger/.sync_state.json",
     MANIFEST,
     "ledger/.pulse_state.json",
+    "家庭财务看板.html",
+    "月度看板/",
     "reports/dashboard.html",
     "archive_mirror/",
 )
