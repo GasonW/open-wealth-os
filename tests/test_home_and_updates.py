@@ -49,19 +49,54 @@ class Sandbox(unittest.TestCase):
 
 
 class FamilyHome(Sandbox):
+    @staticmethod
+    def panel(html, index):
+        return html.split(f'<section class="panel panel-{index}">', 1)[1].split("</section>", 1)[0]
+
+    def assert_classic_home(self, html):
+        expected = ("持仓", "收支", "保险", "流水", "资产负债")
+        self.assertEqual(home.TABS, expected)
+        self.assertRegex(html, r'name="view" id="tab-1" [^>]*checked')
+        nav = html.split('<nav aria-label="看板视图">')[1].split("</nav>")[0]
+        self.assertEqual([part.split("</label>")[0] for part in nav.split('class="tab-item">')[1:]], list(expected))
+        self.assertIn('<div class="toolbar">', html)
+        self.assertEqual(html.count('class="kpi-box kpi-clickable"'), 4)
+        for index in range(1, 5):
+            self.assertIn(f'class="kpi-drawer kpi-drawer-{index}"', html)
+        self.assertNotIn("data-copy", html.split("<nav", 1)[0])
+        for removed in ("生成于", "找 Agent 帮你做", "home-quick", "home-balance", "家庭财务能力版图"):
+            self.assertNotIn(removed, html)
+        self.assertIn(f'<footer class="dashboard-footer">数据截至 {date.today()} · Open WealthOS v{__version__}</footer>', html)
+
     def test_blank_home_navigation_month_links_and_card(self):
         self.latest(self.fin("init", self.root))
         self.assertFalse((self.root / "vault/01_财务看板").exists())
         html = self.path.read_text()
-        for label in ("生成于", "数据截至", "Open WealthOS v" + __version__, "现金安全垫", "下次巡检",
-                      "家庭财务能力版图", "待补充", "日常收支记账", "住房公积金", "房产与房贷", "家庭保单",
-                      "证券/基金持仓", "专题分析存档", "复制发给 Agent", "已复制", "找 Agent 帮你做",
-                      "navigator.clipboard.writeText", "hashchange", "DOMContentLoaded", "decodeURIComponent",
-                      "overview", "cashflow", "holdings", "insurance", "ledger"):
+        self.assert_classic_home(html)
+        self.assertEqual(html.count('class="kpi-val pending">待点亮'), 4)
+        for index, label in enumerate(("股票/ETF", "现金安全垫", "年缴保费", "出入金"), 1):
+            panel = self.panel(html, index)
+            self.assertIn(label, panel)
+            self.assertIn("待点亮", panel)
+            self.assertEqual(panel.count("data-copy="), 1)
+            self.assertIn("复制给 Agent", panel)
+        balance = self.panel(html, 5)
+        self.assertLess(balance.index("家庭资产负债表"), balance.index("可继续完善的家庭资产版图"))
+        self.assertEqual(balance.count("data-copy="), 4)
+        for label in ("现金/银行卡", "住房公积金", "房产与房贷", "证券/基金投资", "复制指令"):
+            self.assertIn(label, balance)
+        self.assertNotIn("最近专题分析", html)
+        for label in ("已复制", "navigator.clipboard.writeText", "<noscript>", "hashchange", "DOMContentLoaded",
+                      "decodeURIComponent", "reports/dashboard.html", "1600"):
             self.assertIn(label, html)
-        self.assertRegex(html, r'name="view" id="tab-5" [^>]*checked')
-        nav = html.split('<nav aria-label="看板视图">')[1].split("</nav>")[0]
-        self.assertEqual([part.split("</label>")[0] for part in nav.split('class="tab-item">')[1:]], list(home.TABS))
+        for index, keys in enumerate((("持仓", "总览", "holdings", "overview"), ("收支", "cashflow"),
+                                      ("保险", "保障", "insurance"), ("流水", "ledger"),
+                                      ("资产负债", "balance", "assets")), 1):
+            for key in keys:
+                self.assertIn(f"['{key}','tab-{index}']", html)
+        self.assertEqual(self.fin("open", "--no-browser")["打开链接"], self.path.as_uri() + "#持仓")
+        for label in home.TABS:
+            self.assertEqual(self.fin("open", "--no-browser", "--tab", label)["打开链接"], self.path.as_uri() + "#" + label)
         month = next((self.root / home.MONTHS).glob("*_月度看板.html"))
         self.assertIn(str(month.relative_to(self.root)), unquote(html))
         self.assertIn("../" + home.NAME, unquote(month.read_text()))
@@ -76,6 +111,76 @@ class FamilyHome(Sandbox):
         self.latest(self.fin("check"))
         self.fin("patrol", "configure", "--no-daily")
         self.assertIn("fin patrol run --cadence due", self.fin("check", "--through", "2026-12-23")["建议下一步"])
+
+    def test_partial_home_with_snapshot_only_holdings_and_bank(self):
+        self.fin("init", self.root)
+        self.fin("account", "add", "bank", "--kind", "bank")
+        self.fin("account", "add", "broker", "--kind", "brokerage")
+        self.fin("snapshot", "add", "--account", "bank", "--type", "account_net", "--amount", "1200")
+        self.fin("snapshot", "add", "--account", "broker", "--type", "holding", "--amount", "650",
+                 "--quantity", "100", "--code", "699998", "--market", "A股")
+        html = self.path.read_text()
+        self.assert_classic_home(html)
+        holdings = self.panel(html, 1)
+        self.assertIn("699998", holdings)
+        self.assertNotIn("在持股票 0 只", html)
+        self.assertNotIn("data-copy", holdings)
+        self.assertNotIn("待点亮", holdings)
+        self.assertRegex(html, r'name="scope" id="sc-account" [^>]*checked')
+        for index in (2, 3, 4):
+            self.assertIn("待点亮", self.panel(html, index))
+        balance = self.panel(html, 5).split("可继续完善的家庭资产版图")[1]
+        self.assertEqual(balance.count("data-copy="), 2)
+        self.assertIn("住房公积金", balance)
+        self.assertIn("房产与房贷", balance)
+        self.assertNotIn("现金/银行卡", balance)
+        self.assertNotIn("证券/基金投资", balance)
+
+    def test_independent_provident_mortgage_and_money_fund(self):
+        self.fin("init", self.root)
+        self.fin("account", "add", "fund", "--kind", "bank")
+        self.fin("snapshot", "add", "--account", "fund", "--type", "cash", "--amount", "100", "--note", "住房公积金")
+        self.fin("snapshot", "add", "--account", "fund", "--type", "liability", "--amount", "80", "--note", "公积金房贷")
+        self.fin("snapshot", "add", "--account", "fund", "--type", "mmf", "--amount", "20", "--status", "verified_screenshot")
+        html = self.path.read_text()
+        self.assertNotIn("data-copy", self.panel(html, 1))
+        self.assertIn("基金理财明细", self.panel(html, 1))
+        balance = self.panel(html, 5).split("可继续完善的家庭资产版图")[1]
+        self.assertEqual(balance.count("data-copy="), 1)
+        self.assertIn("现金/银行卡", balance)
+        self.assertIn("data-copy", self.panel(html, 4))
+
+    def test_complete_home_has_no_onboarding_markup_or_script(self):
+        self.fin("init", self.root, "--demo")
+        self.fin("account", "add", "provident", "--kind", "bank")
+        self.fin("snapshot", "add", "--account", "provident", "--type", "cash", "--amount", "2000")
+        self.fin("account", "add", "home", "--kind", "property")
+        self.fin("snapshot", "add", "--account", "home", "--type", "property", "--amount", "100000")
+        self.fin("snapshot", "add", "--account", "home", "--type", "liability", "--amount", "65000", "--note", "房贷")
+        html = self.path.read_text()
+        self.assert_classic_home(html)
+        for label in ("待点亮", "data-copy", "可继续完善的家庭资产版图", "复制给 Agent", "复制指令", "module-empty"):
+            self.assertNotIn(label, html)
+        for index, label in enumerate(("演示样本甲", "演示午餐", "演示保障", "证券流水台账", "家庭资产负债表"), 1):
+            self.assertIn(label, self.panel(html, index))
+        self.assertIn("家庭资产周度曲线", html)
+
+    def test_identical_build_bytes_across_minutes(self):
+        self.fin("init", self.root, "--demo")
+        def build_at(minute):
+            with patch("open_wealth_os.reports.datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime.now().replace(hour=9, minute=minute)
+                self.latest(self.fin("build"))
+                return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*.html")}
+
+        before, after = build_at(5), build_at(47)
+        self.assertIn(Path(home.NAME), before)
+        self.assertEqual(before.keys(), after.keys())
+        for path in before:
+            self.assertTrue(before[path] == after[path], f"{path} changed between builds")
+        self.assertNotIn("生成于", self.path.read_text())
+        self.assertEqual(self.fin("status")["首页"]["生成时间"],
+                         datetime.fromtimestamp(self.path.stat().st_mtime).strftime("%Y-%m-%d %H:%M"))
 
     def test_default_rebuild_skip_and_open(self):
         self.fin("init", self.root)
@@ -108,7 +213,7 @@ class FamilyHome(Sandbox):
         self.fin("init", self.root, "--demo")
         self.latest(self.fin("snapshot", "add", "--account", "rain", "--type", "cash",
                              "--note", "住房公积金", "--amount", "4321"))
-        self.assertNotIn("<strong>住房公积金<small>", self.path.read_text())
+        self.assertNotIn("<span>住房公积金<small>", self.panel(self.path.read_text(), 5))
         self.latest(self.fin("policy", "upsert", "--member", "self", "--category", "医疗险", "--product", "合成医疗"))
         self.assertIn("合成医疗", self.path.read_text())
         trade = ("trade", "add", "--date", "today", "--account", "star", "--market", "A股",
@@ -160,7 +265,7 @@ class FamilyHome(Sandbox):
         self.assertEqual(Path(saved["路径"]).parent, self.root / "notes")
         self.assertEqual(len(self.fin("note", "list")["items"]), 6)
         html = self.path.read_text()
-        self.assertIn("季度复盘", html)
+        self.assertIn("季度复盘", self.panel(html, 1))
         self.assertIn("复盘正文 &lt;script&gt;", html)
         self.assertNotIn("档案第0篇", html)
         self.assertEqual(html.count('class="home-note"'), 5)
@@ -177,6 +282,11 @@ class FamilyHome(Sandbox):
         for path in ("00_首页.md", "01_财务看板/财务看板.html", "02_投资与决策", "03_家庭保单", "99_系统与配置"):
             self.assertTrue((external / path).exists())
         self.assertTrue(list((external / "01_财务看板/月结单").glob("*.html")))
+        archive = next((external / "01_财务看板/月结单").glob("*.html"))
+        for page, prefix in ((self.path, "vault/01_财务看板/"), (self.root / "reports/dashboard.html", "../vault/01_财务看板/"),
+                             (external / "01_财务看板/财务看板.html", "")):
+            self.assertIn(f'href="{prefix}月结单/{archive.name}"', unquote(page.read_text()))
+        self.assertIn('href="../财务看板.html"', unquote(archive.read_text()))
         saved = self.fin("note", "save", "--title", "资产复盘", stdin="核对现金与持仓")
         self.assertEqual(Path(saved["路径"]).parent, external / "02_投资与决策/02_研究与想法")
         for page in (self.path, self.root / "reports/dashboard.html", external / "01_财务看板/财务看板.html",

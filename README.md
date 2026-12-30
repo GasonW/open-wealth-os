@@ -41,10 +41,9 @@ Agent 会加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-o
 ## 二、核心能力与设计亮点
 
 ### 0. 双入口体验：稳定家庭财务首页 × Agent 副驾（v0.2.0 新增）
-聊天适合录入与思考，但不适合当总览页。Open WealthOS 将两者清晰解耦：
-- **唯一稳定家庭主页（`<工作区>/家庭财务看板.html`）**：`fin init` 当场生成、每次记账/录入自动重建、页头带「生成于 HH:MM · 数据截至 · 版本号」；执行 `fin open [--tab 收支|持仓|保障|流水]` 一键浏览器直达，支持 `#收支` 等锚点深链；
-- **「总览」首屏 + 待点亮能力版图**：打开即见净资产、本月收入/支出/结余、待办与最近专题分析存档；尚未录入的模块（**日常收支、住房公积金、房产房贷、家庭保单、证券持仓、专题分析**）以克制的「待补充」卡片展示，并附**一键「复制发给 Agent」**按钮，直观呈现平台全貌；
-- **固定状态卡 + 分析归档**：`fin status --card` 输出跨 Agent 一致的固定 Markdown 状态卡；`fin note save` 将专题分析结论永久沉淀到首页，不再沉底聊天记录；
+- **家庭财务看板**随 `fin init` 生成，记账后自动重建。`fin open` 默认打开「持仓」，也可用 `fin open --tab 资产负债` 或 `家庭财务看板.html#收支` 直达指定页面。页脚显示数据截止日和版本，生成时间可在 `fin status` 的「首页」字段查看。
+- **按需补充数据**。点开顶部四张指标卡可查明细和已有的周度曲线。持仓、收支、保险和流水各自在没有记录时提供「复制给 Agent」指令。资产负债表下方只列出尚未登记的现金、住房公积金、房产与房贷、证券或基金投资。
+- **固定状态卡与分析归档**。`fin status --card` 输出固定格式的 Markdown 状态卡。`fin note save` 保存专题分析，最近五篇可在「持仓」页底部展开阅读。
 - **手机直达与可选 Obsidian**：默认走浏览器网页，手机端用 `fin home publish --to feishu|icloud` 一键发布；习惯用 Obsidian 的朋友可用 `fin init --obsidian <路径>` 按需同步为带编号目录；
 - **版本感知与默认自动更新**：`fin version` / `fin upgrade` / `fin config set-update --mode auto|notify|off`，让朋友无感跟上最新能力（关掉自动拉取后转为定期升级提醒）。
 
@@ -87,7 +86,7 @@ Agent 会加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-o
 
 ### 稳定家庭主页、专题存档与版本更新
 ```sh
-fin open [--tab 总览|收支|持仓|保障|流水]     # 在默认浏览器一键打开唯一家庭财务首页
+fin open [--tab 持仓|收支|保险|流水|资产负债]     # 在默认浏览器一键打开唯一家庭财务首页
 fin status --card                           # 输出跨 Agent 排版一致的固定家庭状态卡
 fin note save --title "标题" --category 诊断 --summary "一句话结论" < note.md
 fin note list                               # 查看已归档至首页的专题分析

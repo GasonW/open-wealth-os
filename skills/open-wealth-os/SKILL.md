@@ -18,13 +18,13 @@ description: Agent-Native 个人与家庭财务操作系统技能包。以确定
    - Agent 的核心价值是 **冷启动、多模态导入（截图/录屏/账单）、自然语言记账、专题深度诊断与投前红队**，而非替代可视化总览页。
 2. **首次真实落盘必揭晓首页（`fin open`）**：
    - 当用户第一次完成 `fin stage commit` 或首次录入真实收支/快照后，**必须自动执行 `fin open`**（在默认浏览器打开 `家庭财务看板.html`），并固定附一句：
-     `🏠 你的家庭财务首页已打开：<路径>（建议收藏到浏览器书签，以后看全局收支与资产直接点它；页面里「待点亮板块」也列出了公积金、保单、记账等随时可补全的项目）。`
+     `🏠 你的家庭财务首页已打开：<路径>（建议收藏到浏览器书签，以后看全局收支与资产直接点它；在对应标签页可随时补充公积金、保单或日常收支）。`
    - 这是交付动作而非额外提问，不占用“每轮最多 1 个请求”额度。
 3. **每次写入带固定回执页脚**：
    - 所有写入命令（`expense add/batch`、`snapshot add`、`trade add`、`policy upsert`、`stage commit`）现已**默认自动重建首页**（无需再手拼 `--build`）。每次写入确认末尾固定附一行对应深链：
-     `🏠 家庭财务看板已同步更新 → 家庭财务看板.html#<总览|收支|持仓|保障|流水>`
+     `🏠 家庭财务看板已同步更新 → 家庭财务看板.html#<持仓|收支|保险|流水|资产负债>`
 4. **专题分析结论必须可沉淀（`fin note save`）**：
-   - 完成有价值的费用诊断、跨户体检、个股复盘或投前红队后，调用 `fin note save --title "<标题>" --category <诊断|复盘|决策|研究> --summary "<一句话结论>"` 归档，让结论自动固定展示在首页「总览 · 最近专题分析」卡片中，不沉底聊天记录。
+   - 完成有价值的费用诊断、跨户体检、个股复盘或投前红队后，调用 `fin note save --title "<标题>" --category <诊断|复盘|决策|研究> --summary "<一句话结论>"` 归档，最近五篇可在「持仓」页底部的「最近专题分析」中展开阅读。
 5. **载体分层（默认网页/飞书，Obsidian 按需问询）**：
    - 普通用户默认用**浏览器网页首页**，手机端推荐 `fin home publish --to feishu`（飞书云盘原地覆盖同链接）或 `--to icloud`（iPhone「文件」App 直接看）；
    - **不强推 Obsidian**：仅在用户积累了一定记录、或聊到长期笔记管理时顺口问一句“如果你平时用 Obsidian，我可以帮你同步成带编号的 Obsidian 财务目录，要不要接？”。
@@ -67,7 +67,7 @@ fin workspace current 2>/dev/null || true
 
 | 当前场景 / 用户意图 | 立即执行的动作 | 按需读取蓝图 |
 | :--- | :--- | :--- |
-| **看整体情况 / 本月收支 / 净资产 / 打开看板** | 运行 `fin status --card` 原样输出固定状态卡 + 附首页链接；用户想直看网页时执行 `fin open --tab <总览\|收支\|持仓\|保障\|流水>` | — |
+| **看整体情况 / 本月收支 / 净资产 / 打开看板** | 运行 `fin status --card` 原样输出固定状态卡 + 附首页链接；用户想直看网页时执行 `fin open --tab <持仓\|收支\|保险\|流水\|资产负债>` | — |
 | **首次进入 / 空手问怎么开始 / 首次发来截图、录屏或账单** | 不先问成员、设备、Git/飞书或全量账户；按意图给输入→产出约定，或直接接住材料（无工作区时默认静默在 `~/WealthData` 初始化并生成首页；用户明示不落盘时走 `fin insight --stdin --ephemeral`） | [references/landing-blueprint.md](references/landing-blueprint.md) |
 | **分析账单、手续费、跨户重叠、汇率、基金错配或家庭资产负债表** | 运行 `fin insight`（或 `--batch <ID>`）与按需运行 `fin diagnose` / `fin performance`，按「确定性事实 + 待核线索 + 边界」交付 | [references/diagnostic-playbook.md](references/diagnostic-playbook.md) |
 | **复盘某笔买卖、换仓、加仓或核查交易笔记** | 读取 `fin context --ticker <代码>` 与关联决策卡，内部先审决策过程再看结果，对话 ≤ 2 轮 | [references/decision-review.md](references/decision-review.md) |
@@ -80,7 +80,7 @@ fin workspace current 2>/dev/null || true
 
 ## 日常高频命令速查
 
-- **稳定主页与固定状态卡**：`fin open [--tab 总览|收支|持仓|保障|流水]`；`fin status --card`（固定格式状态卡）；`fin home publish --to feishu|icloud`（手机端直达）
+- **稳定主页与固定状态卡**：`fin open [--tab 持仓|收支|保险|流水|资产负债]`；`fin status --card`（固定格式状态卡）；`fin home publish --to feishu|icloud`（手机端直达）
 - **专题分析归档**：`fin note save --title "<标题>" --category <诊断|复盘|决策|研究> --summary "<一句话结论>"`；`fin note list`
 - **只读洞察与健康检查**：`fin insight` / `fin insight --batch <ID>` / `fin insight --stdin --ephemeral` / `fin status` / `fin check`
 - **多模态暂存与原子提交**：`fin stage create` → 预览并确认 → `fin stage commit <ID>`（默认自动重建首页；误录可 `fin stage undo <ID>`）

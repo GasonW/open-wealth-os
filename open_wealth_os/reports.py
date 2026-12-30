@@ -23,7 +23,7 @@ from .reconcile_audit import LIQUID_SNAPSHOT_TYPES, reconcile_audit
 from .signals import collect_signals, holding_values
 from .events import event_view, reconcile_events
 from .accounts import included, account_owner
-from .opening import epoch
+from .opening import epoch, increments
 from .storage import BOOK, EXPENSES, MARKETS, REPORTS, FinanceError, atomic_write, decimal
 from .sync import sync
 from .trades import ZERO, merged_positions, portfolio
@@ -299,6 +299,35 @@ def month_keys(store):
     return period_keys(store.root, 0, include_legacy=False, plain=True)
 
 
+def _dashboard_modules(store, payload, snapshots):
+    """A recorded module can span several rows even when valuation selects one balance."""
+    opening, _, _, balances = increments(store, payload["asOf"], [], [], snapshots)
+    balances.extend(row | {"type": row["kind"]} for row in opening)
+    cash = provident = property_recorded = False
+    for row in balances:
+        account = row["account_id"]
+        if not included(store, account):
+            continue
+        kind = store.accounts.get(account, {}).get("kind")
+        label = " ".join((account, account_label(account, store), row.get("code", ""), row.get("note", ""))).lower()
+        if row["type"] == "property" or (row["type"] == "liability" and any(
+                word in label for word in ("房贷", "住房贷款", "按揭", "mortgage", "home_loan"))):
+            property_recorded = True
+        elif row["type"] in {"cash", "account_net", "account_display", "account_nav"}:
+            if "公积金" in label or "provident" in label:
+                provident = True
+            elif row["type"] == "cash" or kind in {"bank", "wallet"}:
+                cash = True
+
+    return dict(
+        hasCash=cash, hasProvident=provident, hasProperty=property_recorded,
+        hasSecurities=bool(payload["activeHoldings"] or payload["accountHoldings"]
+                           or any(item["active"] for item in payload["fundAndBondItems"])),
+        hasExpenses=bool(payload["expenseRows"]), hasPolicies=bool(payload["policies"]),
+        hasFlows=bool(payload["allTrades"] or payload["allFlows"]),
+    )
+
+
 def current(store, data, market, through):
     trades, actions, flows = (store.read(name) for name in ("trades", "corporate_actions", "cashflows"))
     positions, cash = portfolio(trades, actions, flows, market, through, store=store)
@@ -309,22 +338,7 @@ def current(store, data, market, through):
                               diagnostics=(store.state / "onboarding.json").exists())
     payload = dashboard_data(store, data, market, through, positions, gaps, cards, trades, flows, cash,
                              performance=perf)
-    from .diagnose import liquidity
-    from .patrol import configuration, next_slot
-    now = datetime.now()
-    schedules = configuration(store)["schedules"]
-    next_due = min((next_slot(name, item, now) for name, item in schedules.items() if item["enabled"]), default="")
-    valid = [row for row in data["asset_snapshots"] if row["date"] <= through]
-    payload.update(
-        generatedAt=now.strftime("%Y-%m-%d %H:%M"), versionHint=updater.hint(),
-        nextPatrol=next_due[:16].replace("T", " "), analyses=notes.entries(store, limit=5, content=True),
-        liquidity=liquidity(store.config("cashflow_policy"), payload, data["expenses"], market, through),
-        hasProvident=any("公积金" in (row["note"] + account_label(row["account_id"], store))
-                          or "provident" in row["account_id"].lower() for row in valid),
-        hasProperty=any(row["type"] == "property" or (row["type"] == "liability" and
-                        any(word in row["note"] for word in ("房贷", "住房贷款"))) for row in valid),
-        hasSecurities=any(row["type"] == "holding" for row in valid),
-    )
+    payload.update(versionHint=updater.hint(), analyses=notes.entries(store, limit=5, content=True))
     in_vault = vault_reports(store)
     folder, title, _, _ = PERIOD_REPORTS[0]
     payload["periodArchives"] = [(key, title, f"{folder if in_vault else home.MONTHS}/{key}_{title}.html")
@@ -337,7 +351,7 @@ def current(store, data, market, through):
                      render_dashboard_html(payload, report_prefix="../" + prefix))
     else:
         home.compatibility_link(store)
-    # Identical builds within one minute still acknowledge changed input files.
+    # A byte-identical build still acknowledges changed input files via mtime.
     if not home.metadata(store)["是否最新"]:
         os.utime(store.root / home.NAME, None)
     if (store.state / "onboarding.json").exists():
@@ -389,13 +403,16 @@ def dashboard_data(store, data, market, through, positions, gaps, cards, trades,
         include_sync_context=period is None, events=events, audit=audit, freshness=freshness,
         flows=flows, snapshots=data["asset_snapshots"], weekly_curve=weekly_curve,
     )
-    return build_dashboard_payload(
+    payload = build_dashboard_payload(
         store, through, household, signals, merged_positions(positions), positions, gaps,
         expense_summary(data["expenses"], market, start, through), trades, flows, policies,
         cards, manifest, market, period=period, cash_balances=cash, events=events,
         snapshots=data["asset_snapshots"], expenses=data["expenses"],
         audit=audit, performance=performance, freshness=freshness, weekly_curve=weekly_curve,
     )
+    if period is None:
+        payload.update(_dashboard_modules(store, payload, data["asset_snapshots"]))
+    return payload
 
 
 def windows(week, month):

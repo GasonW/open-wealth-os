@@ -10,7 +10,7 @@ from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
-from . import weekly_chart
+from . import __version__, weekly_chart
 from .accounts import account_owner, fund_accounts, included
 from .events import LABELS
 from .market import BENCHMARKS
@@ -947,6 +947,12 @@ body.inline-thread .masthead-title {
   transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .panel { display: none; }
+.dashboard-footer { padding:6px 0; font-size:12px; color:var(--muted-text); text-align:center }
+.home-note { padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.home-note:last-child { padding-bottom:0 }
+.home-note summary { font-weight:550; cursor:pointer }
+.home-note small { display:block; margin-top:4px; color:var(--muted-text); font-weight:400; font-size:12px }
+.home-note article { margin-top:10px; line-height:1.75; white-space:pre-wrap }
 
 .panel-block {
   background: var(--surface);
@@ -1674,6 +1680,78 @@ table.data-table tbody tr:hover {
 .kpi-drawer-note { margin: 10px 0 0; font-size: 12px; color: var(--muted-text); }
 """
 
+EMPTY_CSS = """
+.kpi-val.pending { color:var(--muted-text); font-weight:500; font-size:clamp(16px,2vw,20px); line-height:1.42 }
+.module-empty, .asset-gap { display:flex; align-items:center; justify-content:space-between; gap:16px }
+.module-empty h2 { margin:0; font-size:16px; font-weight:600 }
+.module-empty small { margin-left:10px; font-weight:400; font-size:12px; color:var(--muted-text) }
+.module-empty p { margin:6px 0 0; font-size:13px; color:var(--muted-text); line-height:1.65; text-wrap:pretty }
+.copy-prompt {
+  flex:none; border:1px solid var(--line); background:transparent; color:var(--muted-text);
+  font:500 12px/1.5 var(--font-ui); border-radius:999px; min-height:32px; padding:6px 12px;
+  min-width:7.2em; white-space:nowrap; cursor:pointer; touch-action:manipulation
+}
+.module-empty .copy-prompt { min-width:8.6em }
+.copy-prompt:hover, .copy-prompt:focus-visible { color:var(--text); background:var(--surface-muted) }
+.copy-prompt.copied { color:var(--neg) }
+.asset-gaps { margin:0; padding:0; list-style:none }
+.asset-gap { padding:11px 0; border-top:1px solid var(--line); font-weight:500 }
+.asset-gap:last-child { padding-bottom:0 }
+.asset-gap span { display:flex; align-items:center; gap:10px }
+.asset-gap span::before { content:""; width:6px; height:6px; border-radius:50%; border:1px solid var(--muted-text) }
+.asset-gap small, .manual-prompt { font-size:12px; font-weight:400; color:var(--muted-text) }
+.manual-prompt { overflow-wrap:anywhere; cursor:pointer }
+@media (max-width:640px) {
+  .module-empty { gap:10px }
+  .module-empty h2 { font-size:15px }
+  .module-empty small { margin-left:7px; font-size:11px }
+  .module-empty p { font-size:12px }
+  .asset-gap, .asset-gap span { gap:7px; font-size:13px }
+  .asset-gap small { font-size:11.5px }
+  .copy-prompt { padding:6px 9px; min-height:34px; min-width:6em }
+  .module-empty .copy-prompt { min-width:7.8em }
+}
+@media (max-width:350px) { .asset-gap small { display:none } }
+"""
+
+COPY_SCRIPT = r"""
+<script>
+for (const button of document.querySelectorAll('[data-copy]')) {
+  button.hidden = false;
+  const label = button.textContent;
+  let reset;
+  button.addEventListener('click', async () => {
+    const text = button.dataset.copy;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;top:0;opacity:0;font-size:16px';
+      document.body.append(area);
+      area.select();
+      try {
+        if (!document.execCommand('copy')) throw Error();
+      } catch {
+        window.prompt('请复制指令发给 Agent', text);
+        return;
+      } finally {
+        area.remove();
+        button.focus({preventScroll:true});
+      }
+    }
+    clearTimeout(reset);
+    button.textContent = '已复制';
+    button.classList.add('copied');
+    reset = setTimeout(() => {
+      button.textContent = label;
+      button.classList.remove('copied');
+    }, 1600);
+  });
+}
+</script>
+"""
+
 STATIC_GROUPS = (
     ("ccy", "计价币种", (("ccy-cny", "人民币 CNY"), ("ccy-orig", "原币种"))),
     ("view", "看板视图", (("tab-1", "持仓"), ("tab-2", "收支"), ("tab-3", "保险"), ("tab-4", "流水"), ("tab-5", "资产负债"))),
@@ -1681,6 +1759,40 @@ STATIC_GROUPS = (
     ("fbscope", "基金范围", (("fb-active", "在持"), ("fb-account", "分账户"), ("fb-closed", "已清仓"))),
 )
 KPI_DRAWER_IDS = ("kpi-d0", "kpi-d1", "kpi-d2", "kpi-d3", "kpi-d4")
+
+VIEW_SCRIPT = r"""
+<script>
+// The standalone reports alias shares the home page's bytes, one directory deeper.
+if (location.pathname.endsWith('/reports/dashboard.html')) {
+  for (const link of document.querySelectorAll('a[href]')) {
+    const href = link.getAttribute('href');
+    if (href.startsWith('vault/') || href.startsWith(encodeURIComponent('月度看板') + '/')) {
+      link.setAttribute('href', '../' + href);
+    }
+  }
+}
+const views = new Map([
+  ['持仓','tab-1'], ['holdings','tab-1'], ['总览','tab-1'], ['overview','tab-1'],
+  ['收支','tab-2'], ['cashflow','tab-2'],
+  ['保险','tab-3'], ['insurance','tab-3'], ['保障','tab-3'],
+  ['流水','tab-4'], ['ledger','tab-4'],
+  ['资产负债','tab-5'], ['balance','tab-5'], ['assets','tab-5']
+]);
+function selectView() {
+  let key;
+  try { key = decodeURIComponent(location.hash.slice(1)).toLowerCase(); } catch { return; }
+  const radio = document.getElementById(views.get(key || '持仓'));
+  if (radio) radio.checked = true;
+}
+document.addEventListener('DOMContentLoaded', selectView);
+window.addEventListener('hashchange', selectView);
+for (const radio of document.querySelectorAll('input[name="view"]')) {
+  radio.addEventListener('change', () => {
+    location.hash = document.getElementById('label-' + radio.id).textContent;
+  });
+}
+</script>
+"""
 
 DASHBOARD_SCRIPT = r"""
 <script>
@@ -1921,6 +2033,21 @@ def _short_item_label(item, fallback, item_labels=None):
     return item.get("account") or fallback
 
 
+def _pending_kpis(payload):
+    # Absence is workspace-wide. A member with a zero balance still has a real KPI.
+    pending = {}
+    if not payload["householdAccounts"]:
+        pending[1] = "录入账户余额查看净资产"
+    if not payload["hasSecurities"]:
+        pending[2] = "导入持仓查看投资市值"
+    if not (payload["activeHoldings"] or payload["closedHoldings"] or payload["fundAndBondItems"]
+            or (payload["hasFlows"] and payload["hasSecurities"])):
+        pending[3] = "补充成本与成交查看损益"
+    if not payload["hasExpenses"]:
+        pending[4] = "记一笔收支即可点亮"
+    return pending
+
+
 def _kpis(payload, scopes):
     k = payload["kpis"]
     period = payload["period"]
@@ -1963,6 +2090,8 @@ def _kpis(payload, scopes):
     members = payload.get("members") or []
     has_trends = len((payload.get("weeklyCurve") or {}).get("points") or []) >= 2
 
+    pending = _pending_kpis(payload)
+
     def _scope_card(drawer_idx, label_fn, val_fn, klass_fn, foot_fn):
         inner = []
         for sc, sc_name, _, slug in scopes:
@@ -1971,6 +2100,8 @@ def _kpis(payload, scopes):
             val = val_fn(sc, m)
             cls = klass_fn(sc, m)
             ft = foot_fn(sc, m)
+            if drawer_idx in pending:
+                val, cls, ft = "待点亮", "pending", pending[drawer_idx]
             hint = "走势·明细 ▾" if sc == "all" and has_trends else "明细 ▾"
             inner.append(
                 f'<div class="only-{slug}">'
@@ -2007,6 +2138,8 @@ def _kpis(payload, scopes):
             return f'黄金 {_wan_short(gld)} · 理财货基 {_wan_short(wmp + mmf)}'
         if fb > 0:
             return f'股票 {_wan_short(stk)} · 基金理财 {_wan_short(fb)}'
+        if payload["accountHoldings"] and not k["activeCount"]:
+            return "持仓快照 · 已含在净资产"
         return f'在持股票 {k["activeCount"]} 只 · 已含在净资产'
 
     def _pnl_foot(sc, m):
@@ -2053,10 +2186,14 @@ def _kpis(payload, scopes):
         f'收入 {_wan_short(k["monthIncomeCny"])} · 支出 {_wan_short(k["monthExpenseCny"])}'
         if k["monthExpenseCount"] else "暂无登记收支"
     )
+    cash_value = _money(k["monthNetCny"], 2, signed=True) if k["monthExpenseCount"] else "待录入"
+    cash_class = _pnl(k["monthNetCny"])
+    if 4 in pending:
+        cash_value, cash_class, cash_short = "待点亮", "pending", pending[4]
     c4 = (
         f'<label class="kpi-box kpi-clickable" for="kpi-d4">'
         f'<div class="kpi-head-row"><p class="kpi-label">当月收支结余</p><span class="kpi-hint">明细 ▾</span></div>'
-        f'<p class="kpi-val {_pnl(k["monthNetCny"])}">{_escape(_money(k["monthNetCny"], 2, signed=True) if k["monthExpenseCount"] else "待录入")}</p>'
+        f'<p class="kpi-val {cash_class}">{_escape(cash_value)}</p>'
         f'<p class="kpi-foot">{_escape(cash_short)}</p>'
         f'</label>'
     )
@@ -2075,7 +2212,11 @@ def _kpi_drawers(payload, scopes):
 
     points = (payload.get("weeklyCurve") or {}).get("points") or []
 
+    pending = _pending_kpis(payload)
+
     def _wrap_drawer(idx, title, body):
+        if idx in pending:
+            body = _notice(pending[idx])
         trend = _weekly_trend(points, idx) if idx <= 3 and len(points) >= 2 else ""
         if idx == 3:
             trend = _stock_history((payload.get("weeklyCurve") or {}).get("stockHistory")) + trend
@@ -4229,6 +4370,69 @@ def _render_period_statement_html(payload: dict, *, inline_thread: bool = False,
 '''
 
 
+def _copy_prompt(text, label="复制给 Agent"):
+    prompt = _escape(text)
+    return (f'<button type="button" hidden class="copy-prompt" data-copy="{prompt}" aria-live="polite">{label}</button>'
+            f'<noscript><details class="manual-prompt"><summary>查看指令</summary>{prompt}</details></noscript>')
+
+
+def _empty_module(title, description, prompt):
+    return (f'<div class="panel-block module-empty"><div><h2>{title}<small>待点亮</small></h2>'
+            f'<p>{description}</p></div>{_copy_prompt(prompt)}</div>')
+
+
+def _asset_gaps(payload):
+    modules = (
+        ("hasCash", "现金/银行卡", "汇总可用余额", "帮我把现金和银行卡余额录进 Open WealthOS"),
+        ("hasProvident", "住房公积金", "跟踪账户余额", "帮我把住房公积金余额录进 Open WealthOS"),
+        ("hasProperty", "房产与房贷", "了解住房净值", "帮我录入房产估值和房贷剩余本金，更新家庭资产负债表"),
+        ("hasSecurities", "证券/基金投资", "合并账户持仓", "帮我把证券和基金持仓纳入家庭资产负债表"),
+    )
+    rows = "".join(
+        f'<li class="asset-gap"><span>{name}<small>{why}</small></span>{_copy_prompt(prompt, "复制指令")}</li>'
+        for key, name, why, prompt in modules if not payload[key]
+    )
+    return _block("可继续完善的家庭资产版图", f'<ul class="asset-gaps">{rows}</ul>') if rows else ""
+
+
+def _analyses(payload):
+    notes = []
+    for item in payload.get("analyses", [])[:5]:
+        body = item["body"].strip()
+        meta = " · ".join(filter(None, (item["created"][:10], item["category"], item["summary"] if body else "")))
+        notes.append(
+            f'<details class="home-note"><summary>{_escape(item["title"])}<small>{_escape(meta)}</small></summary>'
+            f'<article>{_escape(body or item["summary"])}</article></details>'
+        )
+    return _block("最近专题分析", "".join(notes)) if notes else ""
+
+
+def _holdings_panel(payload, scopes, slug_map, caution):
+    k = payload["kpis"]
+    ov = payload["ownerViews"]
+    stock_owners = [sc for sc, _, _, _ in scopes if sc != "all" and (ov[sc]["stocksCny"] or 0) > 0]
+    owner = f' data-owner="{slug_map[stock_owners[0]]}"' if len(stock_owners) == 1 else ""
+    panel = _allocation(payload, scopes) if payload["householdAllocation"] or payload["markets"] else ""
+    if not payload["hasSecurities"]:
+        panel += _empty_module("证券与基金持仓", "汇总股票/ETF、场外基金、银行理财与黄金积存，查看配置与盈亏。",
+                               "帮我把券商或基金持仓截图导进 Open WealthOS")
+    if payload["activeHoldings"] or payload["accountHoldings"] or payload["closedHoldings"]:
+        holdings = "".join(_holding_views(payload[key], scope) for key, scope in (
+            ("activeHoldings", "active"), ("accountHoldings", "account"), ("closedHoldings", "closed")
+        ))
+        snapshot_only = payload["accountHoldings"] and not k["activeCount"]
+        active_label = "按成交" if snapshot_only else f'在持 ({k["activeCount"]})'
+        controls = _seg(2, {"sc-active": active_label, "sc-closed": f'已清仓 ({k["closedCount"]})'})
+        meta = "快照持仓" if snapshot_only else _money(k["holdingsCny"])
+        panel += f'<div{owner}>{_block("证券持仓", holdings, controls, meta=meta)}</div>'
+    panel += _funds_and_bonds_block(payload, scopes, slug_map)
+    if payload["hasSecurities"] or payload["hasFlows"] or payload["closedHoldings"] or payload["fundAndBondItems"]:
+        analytics = caution + _concentration_block(payload) + _performance_block(payload) + _attribution_and_benchmark_block(payload)
+        panel += (f'<details class="ledger-expand"{owner}>'
+                  f'<summary>展开深度分析（重仓集中度 · 历年 XIRR · 收益归因）</summary>{analytics}</details>')
+    return panel + _analyses(payload)
+
+
 def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_prefix: str = "", archive_prefix: str | None = None) -> str:
     period = payload["period"]
     if period:
@@ -4236,47 +4440,59 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     through = payload["asOf"]
     title = "家庭财务看板"
     dates = f'数据截至 {through}'
+    footer = f'{dates} · Open WealthOS v{__version__}'
+    if payload.get("versionHint"):
+        footer += " · " + payload["versionHint"]
     scopes, slug_map = _owner_context(payload)
     owner_choices = tuple((radio_id, label) for _, label, radio_id, _ in scopes)
     all_groups = (*STATIC_GROUPS, ("owner", "成员视角", owner_choices))
     state_css = _build_state_css(scopes)
+    # Screenshot-only positions live in the per-account table, not the merged trade ledger.
+    defaults = {group: choices[0][0] for group, _, choices in all_groups}
+    if payload["accountHoldings"] and not payload["activeHoldings"]:
+        defaults["scope"] = "sc-account"
     state = "".join(
         f'<input type="radio" class="state-radio" name="{group}" id="{key}" '
-        f'aria-labelledby="label-{key}" {"checked" if i == 0 else ""}>'
-        for group, _, choices in all_groups for i, (key, _) in enumerate(choices)
+        f'aria-labelledby="label-{key}" {"checked" if key == defaults[group] else ""}>'
+        for group, _, choices in all_groups for key, _ in choices
     ) + "".join(
         f'<input type="radio" class="state-radio" name="kpi-detail" id="{key}" {"checked" if i == 0 else ""}>'
         for i, key in enumerate(KPI_DRAWER_IDS)
     )
-    holdings = "".join(_holding_views(payload[key], scope) for key, scope in (
-        ("activeHoldings", "active"), ("accountHoldings", "account"), ("closedHoldings", "closed")
-    ))
-    k = payload["kpis"]
-    scope_ctrl = _seg(2, {"sc-active": f'在持 ({k["activeCount"]})', "sc-closed": f'已清仓 ({k["closedCount"]})'})
     tabs = _seg(1)
     owner_toolbar = _seg_group("owner", "成员视角", owner_choices, elem_id="owner-switch") if len(scopes) > 1 else ""
-    ledgers = _full_ledgers_block(payload, report_prefix)
-    expenses = _expense_ledger_block(payload)
-    household = _household(payload, scopes, slug_map)
-    policies_panel = _policies_block(payload, report_prefix, slug_map)
-    statements = _monthly_expenses_block(payload) + expenses + _period_archives_block(payload, report_prefix)
+    gaps = _asset_gaps(payload)
+    has_empty = bool(gaps) or not (payload["hasExpenses"] and payload["hasPolicies"] and payload["hasFlows"])
+    household = (_household(payload, scopes, slug_map) if payload["householdAccounts"] or payload["snapshotItems"]
+                 else _block("家庭资产负债表", _notice("录入资产与负债后，可按成员查看家庭净资产构成。")))
+    policies_panel = (_policies_block(payload, report_prefix, slug_map) if payload["hasPolicies"] else
+                      _empty_module("家庭保单", "按成员梳理全家保障，汇总年缴保费，查看续保到期提醒。",
+                                    "帮我把家里现有的保单录进 Open WealthOS"))
+    statements = (_monthly_expenses_block(payload) + _expense_ledger_block(payload) if payload["hasExpenses"] else
+                  _empty_module("日常收支记账", "查看本月收支结余、分类占比、月度趋势与现金安全垫。",
+                                "帮我记一笔日常收支，并更新家庭财务看板"))
+    statements += _period_archives_block(payload, report_prefix if archive_prefix is None else archive_prefix)
+    flow_panel = (_full_ledgers_block(payload, report_prefix) if payload["hasFlows"] else
+                  _empty_module("成交与资金流水", "导入结单或出入金记录，核算 XIRR 年化收益、对比宽基并核对资金。",
+                                "帮我导入券商成交或出入金流水，解锁收益与宽基对比"))
+    if payload["hasFlows"] or payload["corporateEvents"]:
+        flow_panel += _event_block(payload)
+    if payload["hasFlows"] or payload["plans"]:
+        flow_panel += _plans_block(payload, report_prefix)
+    flow_panel += _freshness_block(payload)
+    if payload["hasFlows"] or payload["householdAccounts"] or payload["reconciliation"]["pdfTotal"]:
+        flow_panel += _self_check_block(payload)
     issues = (payload.get("audit") or {}).get("异常项", {}).get("统一审计", [])
     degraded = any(r["code"] in {"A01", "A02", "A04", "A05"} for r in issues)
     caution = _notice("净值或收益归因未通过审计，XIRR 与收益归因待核验。") if degraded else ""
-    deep_analytics = caution + _concentration_block(payload) + _performance_block(payload) + _attribution_and_benchmark_block(payload)
-    flow_panel = ledgers + _event_block(payload) + _plans_block(payload, report_prefix) + _freshness_block(payload) + _self_check_block(payload)
-
-    # Tag direct-stock blocks with single owner when only one member holds stocks
-    ov = payload.get("ownerViews") or {}
-    stock_owners = [sc for sc, _, _, _ in scopes if sc != "all" and ((ov.get(sc) or {}).get("stocksCny") or 0) > 0]
-    stock_owner_attr = f' data-owner="{slug_map[stock_owners[0]]}"' if len(stock_owners) == 1 and len(scopes) > 1 else ""
+    attention = _attention_banner(payload) if payload["householdAccounts"] or payload["signals"] or issues else ""
     body_class = "inline-thread" if inline_thread else "standalone"
     return f'''<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{_escape(title)}</title>
-<style>{DASHBOARD_CSS}{weekly_chart.CSS}{state_css}{EXPENSE_CLEAN_CSS}</style>
+<style>{DASHBOARD_CSS}{weekly_chart.CSS}{state_css}{EXPENSE_CLEAN_CSS}{EMPTY_CSS if has_empty else ""}</style>
 </head>
 <body class="{body_class}">
 <div class="app-state">
@@ -4289,21 +4505,17 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     <section class="kpi-strip" id="kpi-strip" aria-label="核心数据">{_kpis(payload, scopes)}</section>
     {_kpi_drawers(payload, scopes)}
     {_market_check(payload)}
-    {caution}{_attention_banner(payload)}
+    {caution}{attention}
     <nav aria-label="看板视图">{tabs}</nav>
-    <section class="panel panel-1">
-      {_allocation(payload, scopes)}
-      <div{stock_owner_attr}>{_block("证券持仓", holdings, scope_ctrl, meta=_money(k["holdingsCny"]))}</div>
-      {_funds_and_bonds_block(payload, scopes, slug_map)}
-      <details class="ledger-expand"{stock_owner_attr}><summary>展开深度分析（重仓集中度 · 历年 XIRR · 收益归因）</summary>{deep_analytics}</details>
-    </section>
+    <section class="panel panel-1">{_holdings_panel(payload, scopes, slug_map, caution)}</section>
     <section class="panel panel-2">{statements}</section>
     <section class="panel panel-3">{policies_panel}</section>
     <section class="panel panel-4">{flow_panel}</section>
-    <section class="panel panel-5">{household}</section>
+    <section class="panel panel-5">{household}{gaps}</section>
+    <footer class="dashboard-footer">{_escape(footer)}</footer>
   </main>
 </div>
-{DASHBOARD_SCRIPT}
+{VIEW_SCRIPT}{DASHBOARD_SCRIPT}{COPY_SCRIPT if has_empty else ""}
 <script>{weekly_chart.SCRIPT}</script>
 </body>
 </html>
