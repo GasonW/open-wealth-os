@@ -18,13 +18,12 @@ git clone https://github.com/GasonW/open-wealth-os.git ~/.local/share/open-wealt
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-已按上面的方式安装过，可以用 `git -C ~/.local/share/open-wealth-os pull --ff-only` 更新引擎和技能。个人账本放在独立的工作区。新开终端时如果找不到 `fin`，请将 `~/.local/bin` 加入 PATH。
+已按上面的方式安装过，**CLI 默认每 24 小时安全检查并自动升级引擎与 Skill**（仅在代码仓干净时执行 `ff-only`，绝不覆盖本地修改）；也可随时运行 `fin version` 查看版本、`fin upgrade` 手动升级，或 `fin config set-update --mode notify` 切为定期提醒模式。个人账本放在独立的工作区。新开终端时如果找不到 `fin`，请将 `~/.local/bin` 加入 PATH。
 
-> 想先不填真实数据、看一套完整的合成演示看板？运行两行即可体验：
+> 想先不填真实数据、看一套完整的合成演示家庭主页？运行两行即可体验：
 > ```sh
 > fin init ~/WealthDemo --demo
-> fin --workspace ~/WealthDemo diagnose
-> # 用浏览器打开 ~/WealthDemo/reports/dashboard.html
+> fin --workspace ~/WealthDemo open
 > ```
 
 ### 2. 直接在你的 AI Agent 对话框里开始（先看判断，再按需补全）
@@ -40,6 +39,14 @@ Agent 会加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-o
 ---
 
 ## 二、核心能力与设计亮点
+
+### 0. 双入口体验：稳定家庭财务首页 × Agent 副驾（v0.2.0 新增）
+聊天适合录入与思考，但不适合当总览页。Open WealthOS 将两者清晰解耦：
+- **唯一稳定家庭主页（`<工作区>/家庭财务看板.html`）**：`fin init` 当场生成、每次记账/录入自动重建、页头带「生成于 HH:MM · 数据截至 · 版本号」；执行 `fin open [--tab 收支|持仓|保障|流水]` 一键浏览器直达，支持 `#收支` 等锚点深链；
+- **「总览」首屏 + 待点亮能力版图**：打开即见净资产、本月收入/支出/结余、待办与最近专题分析存档；尚未录入的模块（**日常收支、住房公积金、房产房贷、家庭保单、证券持仓、专题分析**）以克制的「待补充」卡片展示，并附**一键「复制发给 Agent」**按钮，直观呈现平台全貌；
+- **固定状态卡 + 分析归档**：`fin status --card` 输出跨 Agent 一致的固定 Markdown 状态卡；`fin note save` 将专题分析结论永久沉淀到首页，不再沉底聊天记录；
+- **手机直达与可选 Obsidian**：默认走浏览器网页，手机端用 `fin home publish --to feishu|icloud` 一键发布；习惯用 Obsidian 的朋友可用 `fin init --obsidian <路径>` 按需同步为带编号目录；
+- **版本感知与默认自动更新**：`fin version` / `fin upgrade` / `fin config set-update --mode auto|notify|off`，让朋友无感跟上最新能力（关掉自动拉取后转为定期升级提醒）。
 
 ### 1. 渐进式数据完备度（绝不伪造历史收益）
 新朋友不需要一上来就翻出过去 5 年的交割单——哪怕只发几张当前余额与持仓截图，也能立刻用起来；系统按数据厚度自动分 4 级解锁能力，缺数据时明确标记 `insufficient_data` 与解锁路径：
@@ -78,9 +85,22 @@ Agent 会加载内置的 [`skills/open-wealth-os/SKILL.md`](skills/open-wealth-o
 
 > 未执行 `install_cli.sh` 时，可用 `python3 -B scripts/fin.py` 替代下文的 `fin`。
 
+### 稳定家庭主页、专题存档与版本更新
+```sh
+fin open [--tab 总览|收支|持仓|保障|流水]     # 在默认浏览器一键打开唯一家庭财务首页
+fin status --card                           # 输出跨 Agent 排版一致的固定家庭状态卡
+fin note save --title "标题" --category 诊断 --summary "一句话结论" < note.md
+fin note list                               # 查看已归档至首页的专题分析
+fin home publish --to feishu|icloud         # 一键同步自包含网页首页至飞书云盘或 iCloud Drive
+fin version [--check]                       # 查看当前版本与远端最新版本
+fin upgrade [--check]                       # 手动安全升级引擎与 Skill（ff-only）
+fin config set-update --mode auto|notify|off [--interval-hours 24]
+```
+
 ### 工作区与动态建模
 ```sh
-fin init ~/WealthData --set-default         # 初始化全新空白数据工作区
+fin init ~/WealthData --set-default         # 初始化全新空白数据工作区（同步生成空态首页）
+fin init ~/WealthData --obsidian <目录>     # 可选：同步初始化带编号的 Obsidian 财务目录
 fin init ~/WealthDemo --demo                # 初始化含合成数据的演示工作区
 fin workspace current                       # 查看当前激活的工作区
 fin workspace use ~/WealthData              # 切换默认工作区

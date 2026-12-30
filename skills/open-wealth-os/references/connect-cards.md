@@ -32,8 +32,8 @@ fin connect-card --target <doubao|claude|codex|t3|generic>
 >    ```
 > 3. **日常协作规范**：
 >    - 每次记账/录快照前先跑 `fin remote pull` 获取电脑端最新账本；
->    - 写完后跑 `fin build && fin remote push` 推回私有仓（若开启了飞书投影，顺手跑 `fin feishu push --dashboard-only` 刷新手机飞书看板）；
->    - 先跑一次 `fin status` 向我汇报当前净资产与待办吧！
+>    - 写完后默认自动重建 `家庭财务看板.html`，跑 `fin remote push` 推回私有仓（若要在手机看看板，顺手跑 `fin home publish --to feishu` 或 `--to icloud`）；
+>    - 先跑一次 `fin status --card` 向我汇报当前家庭状态卡与版本信息吧！（引擎默认自动检查升级，也可随时用 `fin version` / `fin upgrade` 核对版本一致）
 
 ---
 
@@ -72,4 +72,4 @@ fin connect-card --target <doubao|claude|codex|t3|generic>
 
 向用户一句话说明分工，避免误操作：
 - **写账本一律走 Git**（`fin remote pull` → 写入 → `fin build && fin remote push`），保证无限行数与完整版本回滚；
-- **看台账与手机看板走飞书**（`fin feishu push` 或 `--dashboard-only`），直接在手机飞书里打开多维表格台账和在线预览的 HTML 看板，**不需装 Obsidian**。
+- **看台账与手机看板走飞书 / iCloud**：执行 `fin home publish --to feishu`（原地覆盖飞书云盘 HTML，收藏链接不变）或 `fin home publish --to icloud`（iPhone「文件」App 直开），**不需要装 Obsidian**；如果用户习惯用 Obsidian，也可按需在 `fin init --obsidian <路径>` 中开启同步。
