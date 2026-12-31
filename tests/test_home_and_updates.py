@@ -172,8 +172,8 @@ class FamilyHome(Sandbox):
         for page in pages:
             markup = page.read_text()
             with self.subTest(page=page.name):
-                for fragment in ('--text-3:#5F6B7C', '--text-3:#8290A3', '--a-stock:#1F3B63',
-                                 '--a-cash:#5DB3A6', '--a-bond:#A394D1', '--a-gold:#B5842A',
+                for fragment in ('--text-3:#5F6B7C', '--text-3:#8290A3', '--a-stock:#224670',
+                                 '--a-cash:#CBD5E1', '--a-bond:#6C8E82', '--a-gold:#BC8E3F', '--a-sector:#A8624F',
                                  'prefers-color-scheme:dark', ':root[data-theme="dark"]', 'prefers-reduced-motion',
                                  'localStorage.getItem(\'owos-theme\')', "localStorage.setItem('owos-theme'",
                                  "addEventListener('dblclick'", "localStorage.removeItem('owos-theme')",

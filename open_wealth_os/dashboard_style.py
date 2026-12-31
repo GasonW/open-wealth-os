@@ -17,8 +17,8 @@ DASHBOARD_CSS = """
   --pending-line:rgba(24,40,64,.22); --pending-text:#5F6B7C; --disabled:#C3CAD3;
   --focus:#34527A; --hatch:rgba(24,40,64,.30); --grid:rgba(52,82,122,.07);
   --chart-line:#34527A; --chart-area:rgba(52,82,122,.13); --chart-grid:rgba(24,40,64,.08); --chart-compare:#8FA6C2; --chart-ring:rgba(52,82,122,.28);
-  --a-broad:#2B4F81; --a-stock:#1F3B63; --a-sector:#3D73A8; --a-bond:#7E6EA8; --a-cash:#4E8A84; --a-gold:#B5842A; --a-other:#6B7584;
-  --mk-1:#1F3B63; --mk-2:#4E8A84; --mk-3:#B5842A; --mk-4:#7E6EA8;
+  --a-broad:#3C6A99; --a-stock:#224670; --a-sector:#A8624F; --a-bond:#4E7468; --a-cash:#93A2B2; --a-gold:#BC8E3F; --a-other:#7B8591;
+  --mk-1:#224670; --mk-2:#4E7468; --mk-3:#BC8E3F; --mk-4:#A8624F;
   --shadow-card:0 1px 2px rgba(16,28,45,.04);
   --shadow-thumb:0 1px 2px rgba(16,28,45,.14),0 0 0 .5px rgba(16,28,45,.06);
   --w-display:300; --w-stat:400;
@@ -41,8 +41,8 @@ DASHBOARD_CSS = """
     --pending-line:rgba(150,172,200,.24); --pending-text:#8290A3; --disabled:#3A4452;
     --focus:#A8BFDB; --hatch:rgba(150,172,200,.38); --grid:rgba(150,172,200,.06);
     --chart-line:#A8BFDB; --chart-area:rgba(168,191,219,.16); --chart-grid:rgba(150,172,200,.10); --chart-compare:#6A83A3; --chart-ring:rgba(168,191,219,.35);
-    --a-broad:#C6DCF5; --a-stock:#7CA9DF; --a-sector:#5584B8; --a-bond:#A394D1; --a-cash:#5DB3A6; --a-gold:#D6B06A; --a-other:#7D8A9C;
-    --mk-1:#7CA9DF; --mk-2:#5DB3A6; --mk-3:#D6B06A; --mk-4:#A394D1;
+    --a-broad:#97B8DD; --a-stock:#6290C4; --a-sector:#B87C6A; --a-bond:#6C8E82; --a-cash:#CBD5E1; --a-gold:#D8B574; --a-other:#7D8998;
+    --mk-1:#6290C4; --mk-2:#6C8E82; --mk-3:#D8B574; --mk-4:#B87C6A;
     --shadow-card:none;
     --shadow-thumb:inset 0 1px 0 rgba(255,255,255,.06),0 1px 2px rgba(0,0,0,.45);
     --w-display:200; --w-stat:300;
@@ -60,8 +60,8 @@ DASHBOARD_CSS = """
   --pending-line:rgba(150,172,200,.24); --pending-text:#8290A3; --disabled:#3A4452;
   --focus:#A8BFDB; --hatch:rgba(150,172,200,.38); --grid:rgba(150,172,200,.06);
   --chart-line:#A8BFDB; --chart-area:rgba(168,191,219,.16); --chart-grid:rgba(150,172,200,.10); --chart-compare:#6A83A3; --chart-ring:rgba(168,191,219,.35);
-  --a-broad:#C6DCF5; --a-stock:#7CA9DF; --a-sector:#5584B8; --a-bond:#A394D1; --a-cash:#5DB3A6; --a-gold:#D6B06A; --a-other:#7D8A9C;
-  --mk-1:#7CA9DF; --mk-2:#5DB3A6; --mk-3:#D6B06A; --mk-4:#A394D1;
+  --a-broad:#97B8DD; --a-stock:#6290C4; --a-sector:#B87C6A; --a-bond:#6C8E82; --a-cash:#CBD5E1; --a-gold:#D8B574; --a-other:#7D8998;
+  --mk-1:#6290C4; --mk-2:#6C8E82; --mk-3:#D8B574; --mk-4:#B87C6A;
   --shadow-card:none;
   --shadow-thumb:inset 0 1px 0 rgba(255,255,255,.06),0 1px 2px rgba(0,0,0,.45);
   --w-display:200; --w-stat:300;
