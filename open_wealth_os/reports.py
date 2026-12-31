@@ -410,7 +410,19 @@ def dashboard_data(store, data, market, through, positions, gaps, cards, trades,
         snapshots=data["asset_snapshots"], expenses=data["expenses"],
         audit=audit, performance=performance, freshness=freshness, weekly_curve=weekly_curve,
     )
+    # Presentation data only. Keep valuation inputs and the audited payload builder unchanged.
+    orders = {r["id"]: r.get("broker_order_id", "") for r in trades}
+    for row in payload["allTrades"]:
+        row["orderId"] = orders.get(row["id"], "")
     if period is None:
+        payload["accountKinds"] = {k: v["kind"] for k, v in store.accounts.items()}
+        for key in ("activeHoldings", "accountHoldings"):
+            for holding in payload[key]:
+                asset = holding["market"], holding["code"], holding["currency"]
+                daily = {day: float(price) for day, price, _ in market.quotes.get(asset, ())
+                         if day <= through and day <= holding["quoteDate"]}
+                if len(daily) >= 2:
+                    holding["prices"] = list(daily.values())[-30:]
         payload.update(_dashboard_modules(store, payload, data["asset_snapshots"]))
     return payload
 

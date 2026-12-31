@@ -7,11 +7,13 @@ import json
 import math
 import re
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
 from . import __version__, weekly_chart
 from .accounts import account_owner, fund_accounts, included
+from .dashboard_style import DASHBOARD_CSS, EMPTY_CSS, PERIOD_STMT_CSS
 from .events import LABELS
 from .market import BENCHMARKS
 from .i18n import (
@@ -758,962 +760,6 @@ def investment_metrics(store, through, household, active_holdings, total_mkt_cny
     )
 
 
-DASHBOARD_CSS = """
-:root {
-  --bg: var(--background, #f6f7f9);
-  --surface: var(--card, #ffffff);
-  --surface-muted: var(--secondary, #eff2f6);
-  --text: var(--foreground, #111827);
-  --muted-text: var(--muted-foreground, #64748b);
-  --line: var(--border, rgba(15, 23, 42, 0.08));
-  --accent-color: var(--primary, #1d5cff);
-  --accent-soft: rgba(29, 92, 255, 0.09);
-  --pos: #d9383a;
-  --pos-soft: rgba(217, 56, 58, 0.10);
-  --neg: #158458;
-  --neg-soft: rgba(21, 132, 88, 0.10);
-  --warn: #b86b11;
-  --warn-soft: rgba(184, 107, 17, 0.12);
-  --chart-a: #1d5cff;
-  --chart-b: #0e9f6e;
-  --chart-c: #d97706;
-  --radius-box: var(--radius, 14px);
-  --font-ui: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: var(--background, #0b0f17);
-    --surface: var(--card, #131924);
-    --surface-muted: var(--secondary, #1b2332);
-    --text: var(--foreground, #f1f5f9);
-    --muted-text: var(--muted-foreground, #94a3b8);
-    --line: var(--border, rgba(148, 163, 184, 0.14));
-    --accent-color: var(--primary, #6094ff);
-    --accent-soft: rgba(96, 148, 255, 0.14);
-    --pos: #f26461;
-    --pos-soft: rgba(242, 100, 97, 0.15);
-    --neg: #34d399;
-    --neg-soft: rgba(52, 211, 153, 0.14);
-    --warn: #f5b041;
-    --warn-soft: rgba(245, 176, 65, 0.15);
-  }
-}
-html[data-theme="dark"] {
-  --bg: #0b0f17;
-  --surface: #131924;
-  --surface-muted: #1b2332;
-  --text: #f1f5f9;
-  --muted-text: #94a3b8;
-  --line: rgba(148, 163, 184, 0.14);
-  --accent-color: #6094ff;
-  --accent-soft: rgba(96, 148, 255, 0.14);
-  --pos: #f26461;
-  --pos-soft: rgba(242, 100, 97, 0.15);
-  --neg: #34d399;
-  --neg-soft: rgba(52, 211, 153, 0.14);
-  --warn: #f5b041;
-  --warn-soft: rgba(245, 176, 65, 0.15);
-}
-* { box-sizing: border-box; }
-html, body {
-  margin: 0;
-  padding: 0;
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  -webkit-text-size-adjust: 100%;
-}
-body.standalone {
-  background: var(--bg);
-}
-body.inline-thread {
-  background: transparent;
-}
-body.inline-thread .shell {
-  max-width: 100%;
-  padding: 4px 0 12px;
-}
-.shell {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: clamp(14px, 3vw, 32px);
-}
-.masthead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-body.inline-thread .masthead-title {
-  display: none;
-}
-.masthead h1 {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 28px);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
-.masthead-sub {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--muted-text);
-}
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.seg {
-  display: inline-flex;
-  background: var(--surface-muted);
-  padding: 3px;
-  border-radius: 10px;
-}
-.seg label {
-  padding: 6px 11px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted-text);
-  border-radius: 7px;
-  cursor: pointer;
-  user-select: none;
-  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 18px;
-}
-@media (max-width: 820px) {
-  .kpi-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-}
-.kpi-box {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-box);
-  padding: 16px;
-}
-.kpi-label {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin: 0 0 6px;
-}
-.kpi-val {
-  font-size: clamp(19px, 2.4vw, 24px);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  margin: 0 0 6px;
-}
-.kpi-foot {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin: 0;
-}
-.pos { color: var(--pos); }
-.neg { color: var(--neg); }
-.warn-text { color: var(--warn); }
-.nav-tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 18px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.nav-tabs::-webkit-scrollbar { display: none; }
-.tab-item {
-  appearance: none;
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 10px 14px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--muted-text);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.panel { display: none; }
-.dashboard-footer { padding:6px 0; font-size:12px; color:var(--muted-text); text-align:center }
-.home-note { padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
-.home-note:last-child { padding-bottom:0 }
-.home-note summary { font-weight:550; cursor:pointer }
-.home-note small { display:block; margin-top:4px; color:var(--muted-text); font-weight:400; font-size:12px }
-.home-note article { margin-top:10px; line-height:1.75; white-space:pre-wrap }
-
-.panel-block {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-box);
-  padding: 20px;
-  margin-bottom: 16px;
-}
-.block-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  margin-bottom: 14px;
-}
-.block-title-wrap {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.block-head h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-}
-.block-meta {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--muted-text);
-  font-variant-numeric: tabular-nums;
-}
-.info-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--muted-text);
-  cursor: pointer;
-  user-select: none;
-}
-.info-btn::before { content: "ⓘ"; font-size: 11px; opacity: .75; }
-.info-tip-body {
-  display: none;
-  margin: -4px 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface-muted);
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--muted-text);
-  max-width: 68ch;
-}
-.tip-toggle:checked ~ .info-tip-body { display: block; }
-.tip-toggle:checked ~ .block-head .info-btn { color: var(--accent-color); }
-.acct-group { margin-bottom: 14px; }
-.acct-group:last-child { margin-bottom: 0; }
-.acct-group-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 0 6px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13.5px;
-  font-weight: 650;
-}
-.acct-group-val { font-variant-numeric: tabular-nums; color: var(--muted-text); }
-.alloc-grid {
-  display: grid;
-  grid-template-columns: 1fr 1.5fr;
-  gap: 20px;
-}
-@media (max-width: 760px) {
-  .alloc-grid { grid-template-columns: 1fr; gap: 16px; }
-}
-.stack-bar {
-  display: flex;
-  height: 12px;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--surface-muted);
-  margin: 10px 0 12px;
-}
-.stack-seg { height: 100%; }
-.legend-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.legend-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 14px;
-}
-.dot {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  margin-right: 8px;
-  vertical-align: middle;
-}
-.conc-list {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.conc-row {
-  display: grid;
-  grid-template-columns: 96px 1fr 122px;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-}
-@media (max-width: 480px) {
-  .conc-row { grid-template-columns: 74px 1fr 118px; gap: 8px; }
-}
-.conc-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-  color: var(--text);
-}
-.conc-track {
-  height: 8px;
-  background: var(--surface-muted);
-  border-radius: 4px;
-  overflow: hidden;
-}
-.conc-fill {
-  height: 100%;
-  background: var(--accent-color);
-  border-radius: 4px;
-}
-.conc-val {
-  text-align: right;
-  white-space: nowrap;
-  color: var(--muted-text);
-}
-.table-wrap {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-table.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-table.data-table th,
-table.data-table td {
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
-  text-align: right;
-  white-space: nowrap;
-}
-@media (max-width: 900px) {
-  table.data-table { font-size: 13px; }
-  table.data-table th,
-  table.data-table td { padding: 9px 5px; }
-}
-table.data-table th:first-child,
-table.data-table td:first-child,
-table.data-table th.left,
-table.data-table td.left {
-  text-align: left;
-}
-table.data-table th {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted-text);
-}
-table.data-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-table.data-table tbody tr:hover {
-  background: var(--surface-muted);
-}
-.asset-primary {
-  font-weight: 600;
-  color: var(--text);
-}
-.asset-sub {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin-left: 4px;
-}
-.mobile-cards {
-  display: none;
-}
-@media (max-width: 640px) {
-  .desktop-only-table { display: none; }
-  .mobile-cards { display: block; }
-}
-.m-row {
-  padding: 13px 2px;
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
-}
-.m-row:last-child { border-bottom: 0; }
-.m-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-.m-top > :first-child {
-  min-width: 0;
-  flex: 1;
-}
-.m-value-group {
-  flex-shrink: 0;
-  white-space: nowrap;
-  text-align: right;
-}
-.m-title {
-  font-size: 14px;
-  font-weight: 600;
-}
-.m-meta {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin-left: 6px;
-  font-weight: 400;
-}
-.m-val {
-  font-size: 14px;
-  font-weight: 600;
-}
-.m-grid {
-  display: grid;
-  grid-template-columns: 1.05fr 0.85fr 1.1fr;
-  gap: 8px;
-  font-size: 13px;
-}
-.m-grid > :last-child {
-  text-align: right;
-  white-space: nowrap;
-}
-.m-cell-label {
-  color: var(--muted-text);
-  display: block;
-}
-.m-detail {
-  display: none;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-  font-size: 13px;
-  color: var(--muted-text);
-}
-.m-row[open] .m-detail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
-}
-.split-two {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-@media (max-width: 780px) {
-  .split-two { grid-template-columns: 1fr; }
-}
-.list-clean {
-  display: flex;
-  flex-direction: column;
-}
-.list-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
-}
-.list-item > :first-child {
-  min-width: 0;
-  flex: 1;
-}
-.list-item:last-child { border-bottom: 0; }
-.list-item-sub {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin-top: 2px;
-}
-.status-text {
-  font-size: 13px;
-  font-weight: 500;
-}
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.badge-ok {
-  color: var(--neg);
-  background: var(--neg-soft);
-}
-.badge-warn {
-  color: var(--warn);
-  background: var(--warn-soft);
-}
-.badge-danger {
-  color: var(--pos);
-  background: var(--pos-soft);
-}
-.badge-info {
-  color: var(--accent-color);
-  background: var(--accent-soft);
-}
-.sub-head {
-  margin: 16px 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-.cell-note {
-  font-size: 12px;
-  color: var(--muted-text);
-  white-space: normal;
-  margin-top: 2px;
-  max-width: 340px;
-}
-.perf-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-@media (max-width: 720px) {
-  .perf-kpis { grid-template-columns: 1fr; }
-}
-.perf-kpi {
-  background: var(--surface-muted);
-  border: 0;
-  border-radius: 10px;
-  padding: 12px 14px;
-}
-.perf-kpi-label { font-size: 12px; color: var(--muted-text); margin: 0 0 4px; }
-.perf-kpi-val { font-size: 19px; font-weight: 700; margin: 0 0 3px; letter-spacing: -0.02em; }
-.perf-kpi-sub { font-size: 12px; color: var(--muted-text); margin: 0; }
-.perf-charts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  margin-bottom: 16px;
-}
-@media (max-width: 860px) {
-  .perf-charts { grid-template-columns: 1fr; gap: 20px; }
-}
-.chart-card {
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-.chart-card + .chart-card {
-  border-top: 1px solid var(--line);
-  padding-top: 18px;
-}
-@media (min-width: 861px) {
-  .chart-card + .chart-card { border-top: 0; padding-top: 0; }
-}
-.chart-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.chart-title { font-size: 13px; font-weight: 600; margin: 0; }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted-text); }
-.perf-svg { display: block; width: 100%; height: auto; }
-.svg-grid { stroke: var(--line); stroke-dasharray: 3 3; stroke-width: 1; }
-.svg-axis { stroke: var(--line); stroke-width: 1.3; }
-.svg-txt { fill: var(--muted-text); font-size: 11px; }
-.svg-val { fill: var(--text); font-size: 11px; font-weight: 600; }
-.timing-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.timing-cell {
-  background: var(--surface-muted);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-.timing-lbl { font-size: 11.5px; color: var(--muted-text); margin: 0 0 2px; }
-.timing-val { font-size: 15px; font-weight: 700; margin: 0; }
-.attr-list { display: flex; flex-direction: column; gap: 9px; }
-.attr-row {
-  display: grid;
-  grid-template-columns: 112px 1fr 78px;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-}
-@media (max-width: 480px) {
-  .attr-row { grid-template-columns: 106px 1fr 68px; gap: 8px; font-size: 13px; }
-}
-.attr-track {
-  position: relative;
-  height: 10px;
-  background: var(--surface-muted);
-  border-radius: 5px;
-  overflow: hidden;
-}
-.attr-mid {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--line);
-}
-.attr-bar {
-  position: absolute;
-  top: 1px;
-  bottom: 1px;
-  border-radius: 4px;
-}
-.attr-amt { text-align: right; font-weight: 600; white-space: nowrap; }
-.chart-card table.data-table { font-size: 12.5px; }
-.chart-card table.data-table th,
-.chart-card table.data-table td { padding: 7px 4px; }
-.notice-line {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin: 0 0 12px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .seg label, .tab-item, .kpi-clickable { transition: none; }
-}
-.state-radio { position: fixed; top: 0; left: 0; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-.v-orig, .scope, .fbscope { display: none; }
-#ccy-orig:checked ~ .shell .v-orig { display: inline; }
-#ccy-orig:checked ~ .shell .v-cny { display: none; }
-.m-summary { list-style: none; }
-.m-summary::-webkit-details-marker { display: none; }
-.m-summary::marker { content: ""; }
-.m-value-group { text-align: right; }
-.m-detail-icon { display: inline-block; color: var(--muted-text); margin-left: 6px; }
-.m-row[open] .m-detail-icon { transform: rotate(180deg); }
-.list-value { text-align: right; flex-shrink: 0; white-space: nowrap; }
-.attention-banner {
-  margin: 0 0 14px;
-  background: var(--surface);
-  border: 1px solid rgba(184, 107, 17, 0.28);
-  border-radius: 12px;
-  padding: 0 14px;
-}
-.attention-banner.is-danger {
-  border-color: rgba(217, 56, 58, 0.30);
-}
-.attention-banner summary {
-  padding: 10px 0;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.attention-banner summary::-webkit-details-marker { display: none; }
-.attention-banner summary::marker { content: ""; }
-.attn-sum-text { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
-.attention-banner.is-danger .attn-dot { background: var(--pos); }
-.attn-chev { font-size: 11px; color: var(--muted-text); flex-shrink: 0; transition: transform .15s; }
-.attention-banner[open] .attn-chev { transform: rotate(90deg); }
-.attn-list {
-  border-top: 1px solid var(--line);
-  padding: 2px 0 6px;
-}
-.attn-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line);
-}
-.attn-item:last-child { border-bottom: 0; }
-.attn-main { min-width: 0; }
-.attn-act { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4; }
-.attn-why { font-size: 12px; color: var(--muted-text); margin-top: 2px; line-height: 1.45; }
-.attn-pill {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  margin-top: 1px;
-}
-.pill-hi { background: var(--pos-soft); color: var(--pos); }
-.pill-md { background: var(--warn-soft); color: var(--warn); }
-.pill-lo { background: var(--surface-muted); color: var(--muted-text); }
-.market-check { margin: 0 0 12px; font-size: 13px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
-.market-check summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
-.market-check .badge { margin-left: 5px; }
-.quote-check { border-top: 1px solid var(--line); padding: 10px 0; }
-.quote-check div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-.quote-check time { font-variant-numeric: tabular-nums; color: var(--muted-text); }
-.quote-check p { margin: 4px 0 0; font-size: 12px; color: var(--muted-text); overflow-wrap: anywhere; }
-.policy-alert-box {
-  margin: 0 0 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--warn-soft);
-  border: 1px solid rgba(184, 107, 17, 0.25);
-  font-size: 13px;
-}
-.policy-alert-box ul { margin: 6px 0 0; padding-left: 18px; }
-.policy-alert-box li { margin: 3px 0; }
-.data-table button[data-sort] {
-  display: none;
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.has-js .data-table button[data-sort] { display: inline; }
-.has-js .data-table .sort-label { display: none; }
-.data-table [aria-sort="ascending"] button::after { content: " ↑"; }
-.data-table [aria-sort="descending"] button::after { content: " ↓"; }
-.record-table .data-table td, .record-table .data-table th { white-space: normal; }
-.record-table td { overflow-wrap: anywhere; }
-.record-view [hidden] { display: none !important; }
-.ledger-expand {
-  margin-top: 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-box);
-  padding: 0 16px;
-}
-.panel-block .ledger-expand {
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  padding: 0;
-}
-.ledger-expand summary {
-  padding: 14px 0;
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--text);
-  font-size: 14px;
-}
-.ledger-expand .panel-block {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 14px 0 6px;
-  margin-bottom: 10px;
-  border-top: 1px solid var(--line);
-}
-.ledger-expand .panel-block:first-of-type {
-  border-top: 0;
-  padding-top: 6px;
-}
-.coverage-strip, .archive-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0 0 12px;
-}
-.coverage-strip li, .archive-links a {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  background: var(--surface-muted);
-  border-radius: 8px;
-  padding: 7px 10px;
-}
-.archive-links a, .record-link { color: var(--accent-color); }
-.filter-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
-.filter-bar label { display: grid; gap: 4px; flex: 1 1 135px; min-width: 0; color: var(--muted-text); font-size: 13px; }
-.filter-bar input, .filter-bar select {
-  box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
-  min-height: 40px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 8px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 16px;
-}
-.filter-bar output { color: var(--muted-text); font-size: 13px; }
-@media (max-width: 640px) {
-  .shell { padding: 14px 12px 28px; }
-  .kpi-strip { gap: 8px; margin-bottom: 14px; }
-  .kpi-box { padding: 12px 12px; }
-  .kpi-label { font-size: 12px; margin-bottom: 4px; }
-  .kpi-val { font-size: 18px; margin-bottom: 4px; }
-  .kpi-foot { font-size: 11.5px; line-height: 1.35; }
-  .panel-block {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 14px;
-    margin-bottom: 12px;
-  }
-  .ledger-expand { padding: 0 14px; }
-  .panel-block .ledger-expand { padding: 0; }
-  .nav-tabs { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 0; margin-bottom: 12px; }
-  .tab-item { padding: 10px 2px; text-align: center; white-space: nowrap; font-size: 13px; }
-  .record-table { overflow: visible; }
-  .record-table .data-table, .record-table tbody { display: block; }
-  .record-table thead { display: none; }
-  .record-table tbody tr {
-    display: grid;
-    gap: 6px;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    border-radius: 0;
-    margin-top: 0;
-    padding: 12px 0;
-  }
-  .record-table tbody tr:last-child { border-bottom: 0; }
-  .record-table .data-table tbody td {
-    display: grid;
-    grid-template-columns: minmax(4.5em, 32%) minmax(0, 1fr);
-    gap: 8px;
-    padding: 0;
-    text-align: left;
-    border: 0;
-  }
-  .record-table td::before { content: attr(data-label); color: var(--muted-text); }
-  .record-table td:not([data-label]) { display: block; }
-}
-.kpi-clickable {
-  display: block;
-  cursor: pointer;
-  transition: border-color .15s ease, box-shadow .15s ease, transform .1s ease;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.kpi-clickable:hover { border-color: var(--accent-color); }
-.kpi-clickable:active { transform: scale(0.99); }
-.kpi-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.kpi-hint {
-  font-size: 11px;
-  color: var(--accent-color);
-  opacity: .85;
-  white-space: nowrap;
-}
-.kpi-drawer {
-  display: none;
-  margin: -4px 0 14px;
-  padding: 14px 16px;
-  background: var(--surface);
-  border: 1px solid var(--accent-color);
-  border-radius: 12px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
-}
-.kpi-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.kpi-drawer-title { font-size: 14px; font-weight: 600; margin: 0; }
-.kpi-close {
-  font-size: 12px;
-  color: var(--muted-text);
-  background: var(--surface-muted);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 2px 10px;
-  cursor: pointer;
-}
-.kpi-rows { display: grid; gap: 7px; font-size: 13px; }
-.kpi-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.kpi-row-sub {
-  font-size: 12px;
-  color: var(--muted-text);
-  padding-left: 10px;
-}
-.kpi-row-total {
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-  font-weight: 700;
-  font-size: 14px;
-}
-.kpi-row-val { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
-.kpi-drawer-note { margin: 10px 0 0; font-size: 12px; color: var(--muted-text); }
-"""
-
-EMPTY_CSS = """
-.kpi-val.pending { color:var(--muted-text); font-weight:500; font-size:clamp(16px,2vw,20px); line-height:1.42 }
-.module-empty, .asset-gap { display:flex; align-items:center; justify-content:space-between; gap:16px }
-.module-empty h2 { margin:0; font-size:16px; font-weight:600 }
-.module-empty small { margin-left:10px; font-weight:400; font-size:12px; color:var(--muted-text) }
-.module-empty p { margin:6px 0 0; font-size:13px; color:var(--muted-text); line-height:1.65; text-wrap:pretty }
-.copy-prompt {
-  flex:none; border:1px solid var(--line); background:transparent; color:var(--muted-text);
-  font:500 12px/1.5 var(--font-ui); border-radius:999px; min-height:32px; padding:6px 12px;
-  min-width:7.2em; white-space:nowrap; cursor:pointer; touch-action:manipulation
-}
-.module-empty .copy-prompt { min-width:8.6em }
-.copy-prompt:hover, .copy-prompt:focus-visible { color:var(--text); background:var(--surface-muted) }
-.copy-prompt.copied { color:var(--neg) }
-.asset-gaps { margin:0; padding:0; list-style:none }
-.asset-gap { padding:11px 0; border-top:1px solid var(--line); font-weight:500 }
-.asset-gap:last-child { padding-bottom:0 }
-.asset-gap span { display:flex; align-items:center; gap:10px }
-.asset-gap span::before { content:""; width:6px; height:6px; border-radius:50%; border:1px solid var(--muted-text) }
-.asset-gap small, .manual-prompt { font-size:12px; font-weight:400; color:var(--muted-text) }
-.manual-prompt { overflow-wrap:anywhere; cursor:pointer }
-@media (max-width:640px) {
-  .module-empty { gap:10px }
-  .module-empty h2 { font-size:15px }
-  .module-empty small { margin-left:7px; font-size:11px }
-  .module-empty p { font-size:12px }
-  .asset-gap, .asset-gap span { gap:7px; font-size:13px }
-  .asset-gap small { font-size:11.5px }
-  .copy-prompt { padding:6px 9px; min-height:34px; min-width:6em }
-  .module-empty .copy-prompt { min-width:7.8em }
-}
-@media (max-width:350px) { .asset-gap small { display:none } }
-"""
-
 COPY_SCRIPT = r"""
 <script>
 for (const button of document.querySelectorAll('[data-copy]')) {
@@ -1794,30 +840,93 @@ for (const radio of document.querySelectorAll('input[name="view"]')) {
 </script>
 """
 
+THEME_INIT = """
+<script>
+try {
+  const theme = localStorage.getItem('owos-theme');
+  if (['light', 'dark'].includes(theme)) document.documentElement.dataset.theme = theme;
+} catch {}
+</script>
+"""
+
+THEME_BUTTON = """
+<button type="button" class="icon-btn" id="theme-btn" aria-label="切换明暗主题" title="切换明暗，双击恢复跟随系统">
+  <svg class="i-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1Z"/></svg>
+  <svg class="i-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg>
+</button>
+"""
+
 DASHBOARD_SCRIPT = r"""
 <script>
-for (const button of document.querySelectorAll('button[data-sort]')) {
-  button.addEventListener('click', () => {
-    const header = button.closest('th');
-    const table = header.closest('table');
-    const body = table.tBodies[0];
-    const direction = header.getAttribute('aria-sort') === 'descending' ? 'ascending' : 'descending';
-    const sign = direction === 'ascending' ? 1 : -1;
-    const origEl = document.getElementById('ccy-orig');
-    const key = (origEl && origEl.checked) ? 'sortOrig' : 'sortCny';
-    const rows = Array.from(body.querySelectorAll('tr[data-holding], tr[data-ledger-row]'));
-    rows.sort((a, b) => {
-      const left = a.cells[header.cellIndex].dataset[key];
-      const right = b.cells[header.cellIndex].dataset[key];
-      if (left === '' || right === '') return (left === '') - (right === '');
-      const order = button.dataset.sort === 'number'
-        ? Number(left) - Number(right) : left.localeCompare(right, 'zh-CN');
-      return sign * order;
-    });
-    for (const row of rows) body.append(row);
-    table.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
-    header.setAttribute('aria-sort', direction);
+const root = document.documentElement;
+const themeButton = document.getElementById('theme-btn');
+themeButton.addEventListener('click', () => {
+  const dark = getComputedStyle(root).colorScheme === 'dark';
+  root.dataset.theme = dark ? 'light' : 'dark';
+  try { localStorage.setItem('owos-theme', root.dataset.theme); } catch {}
+});
+themeButton.addEventListener('dblclick', () => {
+  root.removeAttribute('data-theme');
+  try { localStorage.removeItem('owos-theme'); } catch {}
+});
+
+for (const list of document.querySelectorAll('.list')) {
+  const select = list.querySelector('.sort-select select');
+  if (!select) continue;
+  const reverse = list.querySelector('[data-reverse]');
+  const buttons = list.querySelectorAll('button[data-sort]');
+  const controls = list.querySelector('.sortbar');
+  if (!list.classList.contains('hold') && !list.closest('.xp')) {
+    list.closest('.panel-block').querySelector('.block-head').append(controls);
+  }
+  let index = '', ascending = false;
+  function sort(next, direction = false) {
+    ascending = direction;
+    index = next;
+    select.value = index;
+    const numeric = select.selectedOptions[0].dataset.sort === 'number';
+    const key = document.getElementById('ccy-orig')?.checked ? 'sortOrig' : 'sortCny';
+    for (const group of list.querySelectorAll('.row-set')) {
+      const rows = Array.from(group.children, row => [row, row.querySelectorAll('dd')[index]?.dataset[key] || '']);
+      rows.sort(([, a], [, b]) => {
+        if (!a || !b) return Number(!a) - Number(!b);
+        const order = numeric ? Number(a) - Number(b) : a.localeCompare(b, 'zh-CN');
+        return ascending ? order : -order;
+      });
+      for (const [row] of rows) group.append(row);
+    }
+    if (list.closest('.record-view')) {
+      // Sorting applies to every match, including records beyond the initial preview.
+      if (index === '0') {
+        const groups = Array.from(list.querySelectorAll('.row-group'));
+        groups.sort((a, b) => (ascending ? 1 : -1) *
+          a.querySelector('.dx').dataset.month.localeCompare(b.querySelector('.dx').dataset.month));
+        for (const group of groups) list.append(group);
+      }
+      list.dispatchEvent(new Event('sorted'));
+    }
+    for (const button of buttons) {
+      const active = index === button.dataset.index;
+      button.setAttribute('aria-pressed', active);
+      if (button.closest('.dhead')) {
+        button.parentElement.setAttribute('aria-sort', active ? (ascending ? 'ascending' : 'descending') : 'none');
+      }
+      if (active) button.dataset.dir = ascending ? 'asc' : 'desc';
+      else delete button.dataset.dir;
+    }
+    reverse.hidden = false;
+    reverse.textContent = ascending ? '↑' : '↓';
+    select.previousElementSibling.textContent = select.selectedOptions[0].textContent + ' ▾';
+  }
+  for (const button of buttons) button.addEventListener('click', () => sort(button.dataset.index, button.dataset.index === index && !ascending));
+  select.addEventListener('change', () => {
+    if (select.value) sort(select.value, false);
+    else select.value = index;
   });
+  reverse.addEventListener('click', () => sort(index, !ascending));
+  document.querySelectorAll('input[name="ccy"]').forEach(radio => radio.addEventListener('change', () => {
+    if (index && list.classList.contains('hold')) sort(index, ascending);
+  }));
 }
 document.documentElement.classList.add('has-js');
 for (const lbl of document.querySelectorAll('label.kpi-clickable')) {
@@ -1830,26 +939,58 @@ for (const lbl of document.querySelectorAll('label.kpi-clickable')) {
     }
   });
 }
-for (const filters of document.querySelectorAll('.filter-bar')) {
-  const rows = Array.from(filters.parentElement.querySelectorAll('tr[data-ledger-row]'));
-  const choices = Array.from(filters.querySelectorAll('select[data-filter]'));
-  const search = filters.querySelector('input[type="search"]');
-  const output = filters.querySelector('output');
+for (const view of document.querySelectorAll('.record-view')) {
+  const bar = view.querySelector('.filter-bar');
+  const choices = Array.from(bar.querySelectorAll('select'));
+  const kinds = bar.querySelectorAll('[data-kind]');
+  const search = view.querySelector('input[type="search"]');
+  const toggle = bar.querySelector('.fsearch');
+  const more = view.querySelector('.more');
   const text = value => value.normalize('NFKC').toLocaleLowerCase('zh-CN');
-  const indexed = rows.map(row => [row, text(row.textContent)]);
-  const apply = () => {
+  const rows = Array.from(view.querySelectorAll('[data-ledger-row]'), row => [row, text(row.textContent)]);
+  let kind = '', expanded = false;
+  function apply() {
     const terms = text(search.value).trim().split(/\s+/).filter(Boolean);
-    let visible = 0;
-    for (const [row, content] of indexed) {
-      const matches = choices.every(choice => !choice.value || row.dataset[choice.dataset.filter] === choice.value)
-        && terms.every(term => content.includes(term));
-      row.hidden = !matches;
-      if (matches) visible++;
+    const limit = expanded || terms.length || kind || choices.some(s => s.value) ? Infinity : Number(view.dataset.clip);
+    let count = 0;
+    for (const [row, content] of rows) {
+      const match = (!kind || row.dataset.kind === kind) && terms.every(term => content.includes(term))
+        && choices.every(s => !s.value || row.dataset[s.dataset.filter] === s.value);
+      row.hidden = !match || count >= limit;
+      if (match) count++;
     }
-    output.textContent = visible ? `${visible} / ${rows.length} 条` : '没有匹配记录';
-  };
-  filters.addEventListener('input', apply);
-  filters.hidden = false;
+    for (const group of view.querySelectorAll('.row-group')) {
+      const visible = group.querySelectorAll('.dx:not([hidden])').length;
+      group.hidden = !visible;
+      group.querySelector('.grp .r').textContent = visible + ' 笔';
+    }
+    for (const select of choices) {
+      select.parentElement.classList.toggle('on', !!select.value);
+      select.previousElementSibling.textContent = select.value || select.getAttribute('aria-label');
+    }
+    for (const button of kinds) button.setAttribute('aria-pressed', button.dataset.kind === kind);
+    bar.querySelector('output').textContent = count + ' 条';
+    view.querySelector('.no-results').hidden = count !== 0;
+    more.hidden = count <= limit;
+    more.textContent = '显示全部 ' + count + ' 笔';
+  }
+  for (const button of kinds) button.addEventListener('click', () => { kind = button.dataset.kind; apply(); });
+  bar.addEventListener('change', apply);
+  search.addEventListener('input', apply);
+  const showAll = () => { expanded = true; apply(); };
+  more.addEventListener('click', showAll);
+  view.querySelector('.list').addEventListener('sorted', showAll);
+  const searchRow = search.parentElement;
+  function setSearch(open) {
+    searchRow.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', open);
+    if (open) search.focus();
+    else { search.value = ''; toggle.focus(); apply(); }
+  }
+  toggle.addEventListener('click', () => setSearch(!searchRow.classList.contains('open')));
+  searchRow.querySelector('button').addEventListener('click', () => setSearch(false));
+  search.addEventListener('keydown', event => { if (event.key === 'Escape') setSearch(false); });
+  bar.hidden = false;
   apply();
 }
 if (parent !== window) {
@@ -1897,17 +1038,23 @@ def _build_state_css(scopes):
                 if other != slug:
                     owner_hide_rules.append(f"#{radio_id}:checked ~ .shell .only-{other}")
             if sc != "all":
+                owner_hide_rules.append(
+                    f'#{radio_id}:checked ~ .shell .row-group:has(.dx[data-owner])'
+                    f':not(:has(.dx[data-owner="{slug}"], .dx[data-owner="shared"], .dx[data-owner="all"]))'
+                )
                 for other_m in member_slugs:
                     if other_m != slug:
                         owner_hide_rules.append(f'#{radio_id}:checked ~ .shell [data-owner="{other_m}"]')
     owner_css = (",\n".join(owner_hide_rules) + " { display: none !important; }\n") if owner_hide_rules else ""
     return (
         ",\n".join(f'#{key}:checked ~ .shell label[for="{key}"]' for key in state_ids if not key.startswith("tab-"))
-        + " { color: var(--accent-color); background: var(--surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06); font-weight: 600; }\n"
+        + " { color: var(--text); background: var(--thumb); box-shadow: var(--shadow-thumb); font-weight: 600; }\n"
         + ",\n".join(f'#{key}:checked ~ .shell label[for="{key}"]' for key in state_ids if key.startswith("tab-"))
-        + " { color: var(--accent-color); border-bottom-color: var(--accent-color); font-weight: 600; }\n"
-        + ",\n".join(f'#{key}:focus-visible ~ .shell label[for="{key}"]' for key in state_ids)
-        + " { outline: 2px solid var(--accent-color); outline-offset: -2px; }\n"
+        + " { color: var(--text); font-weight: 600; }\n"
+        + ",\n".join(f'#{key}:checked ~ .shell label[for="{key}"]::after' for key in state_ids if key.startswith("tab-"))
+        + " { opacity: 1; }\n"
+        + ",\n".join(f'#{key}:focus-visible ~ .shell label[for="{key}"]' for key in (*state_ids, *KPI_DRAWER_IDS))
+        + " { outline: 2px solid var(--accent); outline-offset: -2px; }\n"
         + ",\n".join(f"#{key}:checked ~ .shell .panel-{key[-1]}" for key in state_ids if key.startswith("tab-"))
         + ",\n"
         + ",\n".join(f"#{key}:checked ~ .shell .scope-{key[3:]}" for key in state_ids if key.startswith("sc-"))
@@ -1918,7 +1065,7 @@ def _build_state_css(scopes):
         + ",\n".join(f"#kpi-d{i}:checked ~ .shell .kpi-drawer-{i}" for i in range(1, 5))
         + " { display: block; }\n"
         + ",\n".join(f'#kpi-d{i}:checked ~ .shell label[for="kpi-d{i}"]' for i in range(1, 5))
-        + " { border-color: var(--accent-color); box-shadow: 0 0 0 1px var(--accent-color); }\n"
+        + " { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }\n"
     )
 
 
@@ -1965,30 +1112,97 @@ def _seg(index, labels=None):
     return _seg_group(group, title, choices, labels=labels)
 
 
-def _table(headers, rows, *, row_attrs=None):
+def _table(headers, rows):
     head = "".join(f'<th scope="col" role="columnheader">{_escape(title)}</th>' for title in headers)
     body = "".join(
-        f'<tr role="row"{(row_attrs[idx] if row_attrs and idx < len(row_attrs) else "")}>' + "".join(
+        '<tr role="row">' + "".join(
             f'<td role="cell" data-label="{_escape(title)}"><span>{cell}</span></td>'
             for title, cell in zip(headers, row)
         ) + "</tr>"
-        for idx, row in enumerate(rows)
+        for row in rows
     )
-    return _table_markup(head, body, len(headers), cards=True)
+    body = body or f'<tr><td colspan="{len(headers)}">暂无记录</td></tr>'
+    return (f'<div class="table-wrap record-table"><table class="data-table" role="table">'
+            f'<thead role="rowgroup"><tr role="row">{head}</tr></thead>'
+            f'<tbody role="rowgroup">{body}</tbody></table></div>')
 
 
-def _table_markup(head, body, width, *, cards=False):
-    body = body or f'<tr><td colspan="{width}">暂无记录</td></tr>'
-    if cards:
-        return (f'<div class="table-wrap record-table"><table class="data-table" role="table">'
-                f'<thead role="rowgroup"><tr role="row">{head}</tr></thead>'
-                f'<tbody role="rowgroup">{body}</tbody></table></div>')
-    return f'<div class="table-wrap"><table class="data-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+def _dense_row(stamp, title, subtitle, value, secondary, fields, *, wide=(), spark="", attrs="", bars=""):
+    """Render one responsive row. Display fragments are HTML, sort keys are raw values."""
+    details = []
+    for field in fields:
+        label, content, *keys = field
+        sort = ""
+        if keys:
+            sort = f' data-sort-cny="{_escape(keys[0])}" data-sort-orig="{_escape(keys[-1])}"'
+        span = ' class="wide"' if label in {"说明", "备注", "账户分布", "保障摘要", "保障缺口 / 备注", "来源"} else ""
+        details.append(f'<div{span}><dt>{_escape(label)}</dt><dd{sort}>{content}</dd></div>')
+    cols = "".join(f'<span class="w w{i}">{cell}</span>' for i, cell in enumerate(wide, 1))
+    main = bars or f'<span class="t">{title}</span><span class="m">{subtitle}</span>'
+    return (
+        f'<details class="dx"{attrs}><summary><span class="drow">'
+        f'<span class="g">{_escape(stamp)}</span>{main}{spark}{cols}'
+        f'<span class="v num">{value}</span><span class="s num">{secondary}</span>'
+        f'<span class="chev" aria-hidden="true"></span></span></summary>'
+        f'<dl class="dkv">{"".join(details)}</dl></details>'
+    )
 
 
-def _sort_heading(label, kind):
-    label = _escape(label)
-    return f'<span class="sort-label">{label}</span><button type="button" data-sort="{kind}">{label}</button>'
+def _group(label, body, meta="", *, sticky=False, attrs=""):
+    style = "grp sticky" if sticky else "grp"
+    return (f'<div class="row-group"{attrs}><div class="{style}"><span>{_escape(label)}</span>'
+            f'<span class="r">{_escape(meta)}</span></div><div class="row-set">{body}</div></div>')
+
+
+def _sort_controls(headers, preferred=()):
+    def button(index):
+        label, kind = headers[index]
+        return (f'<button type="button" data-sort="{kind}" data-index="{index}" '
+                f'aria-pressed="false">{_escape(label)}</button>')
+
+    options = "".join(f'<option value="{i}" data-sort="{kind}">{_escape(label)}</option>'
+                      for i, (label, kind) in enumerate(headers))
+    return ('<div class="sortbar">' + "".join(button(i) for i in preferred)
+            + '<label class="sort-select"><span>排序 ▾</span><select aria-label="排序字段">'
+            + '<option value="">选择字段</option>' + options + '</select></label>'
+            + '<button type="button" data-reverse hidden aria-label="反转顺序">↓</button></div>')
+
+
+def _dense_list(kind, columns, body, *, headers=(), preferred=(), grouped=False):
+    if not body:
+        return _notice("暂无记录")
+    head = []
+    if columns:
+        names = ["main", *[f"w{i}" for i in range(1, len(columns) - 1)], "aside"]
+        for slot, column in zip(names, columns):
+            label = column
+            if isinstance(column, int):
+                title, sort = headers[column]
+                label = (f'<button type="button" data-sort="{sort}" data-index="{column}" '
+                         f'aria-pressed="false">{_escape(title)}</button>')
+            head.append(f'<span class="h-{slot}">{label}</span>')
+    controls = _sort_controls(headers, preferred) if headers else ""
+    head_html = f'<div class="dhead">{"".join(head)}</div>' if head else ""
+    rows = body if grouped else f'<div class="row-set">{body}</div>'
+    return f'<div class="list has-g {kind}">{controls}{head_html}{rows}</div>'
+
+
+def _sparkline(values, *, hero=False):
+    if len(values) < 2 or any(v is None or not math.isfinite(v) for v in values):
+        return ""
+    lo, hi = min(values), max(values)
+    width, height = (340, 40) if hero else (44, 16)
+    step = (width - 2) / (len(values) - 1)
+    points = " ".join(
+        f'{1 + i * step:.1f},{2 + (hi - v) * (height - 4) / (hi - lo) if hi > lo else height / 2:.1f}'
+        for i, v in enumerate(values)
+    )
+    color = "chart-line" if hero or hi == lo else "up" if values[-1] >= values[0] else "down"
+    area = f'<polygon points="1,40 {points} 339,40" fill="var(--chart-area)"/>' if hero else ""
+    return (f'<svg class="{"k-spark" if hero else "sp"}" viewBox="0 0 {width} {height}" '
+            f'width="{width}" height="{height}" preserveAspectRatio="none" aria-hidden="true">{area}'
+            f'<polyline points="{points}" fill="none" stroke="var(--{color})" stroke-width="1.5" '
+            f'stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>')
 
 
 def _block(title, body, controls="", *, tip="", meta=""):
@@ -2039,10 +1253,10 @@ def _pending_kpis(payload):
     if not payload["householdAccounts"]:
         pending[1] = "录入账户余额查看净资产"
     if not payload["hasSecurities"]:
-        pending[2] = "导入持仓查看投资市值"
+        pending[2] = "导入持仓即可点亮"
     if not (payload["activeHoldings"] or payload["closedHoldings"] or payload["fundAndBondItems"]
             or (payload["hasFlows"] and payload["hasSecurities"])):
-        pending[3] = "补充成本与成交查看损益"
+        pending[3] = "补充成本与成交"
     if not payload["hasExpenses"]:
         pending[4] = "记一笔收支即可点亮"
     return pending
@@ -2050,47 +1264,21 @@ def _pending_kpis(payload):
 
 def _kpis(payload, scopes):
     k = payload["kpis"]
-    period = payload["period"]
-    cash_label = "本期" if period else "当月"
-    missing_fx = k["missingExpenses"]
-    rate = f'{k["savingsRate"]:.1f}%' if k["savingsRate"] is not None else "—"
-    cash_foot = f'收入 {_money(k["monthIncomeCny"], 2)} · 支出 {_money(k["monthExpenseCny"], 2)} · 储蓄率 {rate}'
-    if missing_fx:
-        cash_foot += f' · {len(missing_fx)} 笔缺汇率'
-    cash = (f"{cash_label}收支结余", _money(k["monthNetCny"], 2, signed=True) if k["monthExpenseCount"] else "待录入",
-            _pnl(k["monthNetCny"]), cash_foot if k["monthExpenseCount"] else "暂无登记收支")
-    if period:
-        fin_cny = k.get("householdFinancialCny") or 0
-        prop_cny = k.get("householdPropertyCny") or 0
-        debt_cny = k.get("householdDebtCny") or 0
-        if prop_cny > 0 or debt_cny > 0:
-            parts = [f'金融资产 {_money(fin_cny)}']
-            if prop_cny > 0:
-                parts.append(f'+ 房产 {_money(prop_cny)}')
-            if debt_cny > 0:
-                parts.append(f'− 负债 {_money(debt_cny)}')
-            home_foot = " ".join(parts)
-        else:
-            home_foot = f'已核验 {_money(k["householdVerifiedCny"])} · 待核 {_money(k["householdProvisionalCny"])}'
-        home = ("期末家庭参考净资产", _money(k["householdTotalCny"]), "", home_foot)
-        holdings = f'在持 {k["activeCount"]} 只'
-        active_pnl = sum(row["cumCny"] or 0 for row in payload["activeHoldings"])
-        activity = ("本期证券成交", f'{payload["periodTradeCount"]} 笔', "",
-                    f'{sum(t["verification"] == verification_label("verified_statement") for t in payload["allTrades"])} 笔经官方结单核验')
-        securities = ("期末在持证券市值", _money(k["holdingsCny"]), "",
-                      f'{holdings} · 在持累计损益 {_money(active_pnl, signed=True)}')
-        cards = (cash, activity, home, securities)
-        return "".join(
-            f'<div class="kpi-box"><p class="kpi-label">{_escape(label)}</p>'
-            f'<p class="kpi-val {klass}">{_escape(value)}</p><p class="kpi-foot">{_escape(foot)}</p></div>'
-            for label, value, klass, foot in cards
-        )
-
     ov = payload.get("ownerViews") or {}
     members = payload.get("members") or []
-    has_trends = len((payload.get("weeklyCurve") or {}).get("points") or []) >= 2
+    points = (payload.get("weeklyCurve") or {}).get("points") or []
+    has_trends = len(points) >= 2
+    spark = _sparkline([p.get("netWorthCny") for p in points[-13:]], hero=True)
 
     pending = _pending_kpis(payload)
+
+    def foot(text, short):
+        if len(text) <= 9:
+            short = text
+        if text in pending.values():
+            short = text.replace("即可点亮", "")
+        return (f'<p class="kpi-foot" title="{_escape(text)}"><span class="k-long">{_escape(text)}</span>'
+                f'<span class="k-short">{_escape(short)}</span></p>')
 
     def _scope_card(drawer_idx, label_fn, val_fn, klass_fn, foot_fn):
         inner = []
@@ -2102,12 +1290,24 @@ def _kpis(payload, scopes):
             ft = foot_fn(sc, m)
             if drawer_idx in pending:
                 val, cls, ft = "待点亮", "pending", pending[drawer_idx]
-            hint = "走势·明细 ▾" if sc == "all" and has_trends else "明细 ▾"
+            hint = "走势·明细" if sc == "all" and has_trends else "明细"
+            amount = f'<p class="kpi-val {cls}">{_escape(val)}</p>'
+            chart = ""
+            if drawer_idx == 1 and drawer_idx not in pending:
+                number = _money(m.get("netWorthCny"), symbol="")
+                amount = f'<div class="k-big"><span class="cur">¥</span>{number}</div>'
+                chart = spark if sc == "all" else ""
+            if drawer_idx == 1:
+                caption = f'<p class="kpi-foot">{_escape(ft)}</p>'
+            elif drawer_idx == 2:
+                short = "股票与基金理财" if m.get("fundBondActiveCny") and m.get("stocksCny") else ft.split(" · ")[0]
+                caption = foot(ft, short)
+            else:
+                caption = foot(ft, f"{sc_name}累计")
             inner.append(
                 f'<div class="only-{slug}">'
                 f'<div class="kpi-head-row"><p class="kpi-label">{_escape(lbl)}</p><span class="kpi-hint">{hint}</span></div>'
-                f'<p class="kpi-val {cls}">{_escape(val)}</p>'
-                f'<p class="kpi-foot">{_escape(ft)}</p>'
+                f'{amount}{caption}{chart}'
                 f'</div>'
             )
         return f'<label class="kpi-box kpi-clickable" for="kpi-d{drawer_idx}">{"".join(inner)}</label>'
@@ -2120,7 +1320,11 @@ def _kpis(payload, scopes):
         wk_suffix = ""
         if sc == "all":
             latest_wk = (payload.get("weeklyCurve") or {}).get("latest") or {}
-            if latest_wk.get("wowNetWorthCny") is not None and not _week_boundary(latest_wk, 1):
+            if latest_wk.get("pendingGaps"):
+                wk_suffix = " · 待核对"
+            elif _week_boundary(latest_wk, 1):
+                wk_suffix = " · 口径变动"
+            elif latest_wk.get("wowNetWorthCny") is not None:
                 wk_suffix = f' · 周 {_wan_short(latest_wk["wowNetWorthCny"], signed=True)}'
         if prop > 0:
             return f'金融 {_wan_short(fin)} · 房净 {_wan_short(heq)}{wk_suffix}'
@@ -2170,14 +1374,14 @@ def _kpis(payload, scopes):
     )
     c2 = _scope_card(
         2,
-        lambda sc, sn, m: f"{sn}在持投资",
+        lambda sc, sn, m: "在持投资",
         lambda sc, m: _money(m.get("investTotalCny")),
         lambda sc, m: "",
         _inv_foot,
     )
     c3 = _scope_card(
         3,
-        lambda sc, sn, m: f"{sn}投资损益",
+        lambda sc, sn, m: "投资损益",
         lambda sc, m: _money(m.get("investPnlCny"), signed=True),
         lambda sc, m: _pnl(m.get("investPnlCny")),
         _pnl_foot,
@@ -2186,15 +1390,16 @@ def _kpis(payload, scopes):
         f'收入 {_wan_short(k["monthIncomeCny"])} · 支出 {_wan_short(k["monthExpenseCny"])}'
         if k["monthExpenseCount"] else "暂无登记收支"
     )
-    cash_value = _money(k["monthNetCny"], 2, signed=True) if k["monthExpenseCount"] else "待录入"
+    cash_value = _money(k["monthNetCny"], signed=True) if k["monthExpenseCount"] else "待录入"
     cash_class = _pnl(k["monthNetCny"])
     if 4 in pending:
         cash_value, cash_class, cash_short = "待点亮", "pending", pending[4]
+    cash_hint = f'储蓄率 {k["savingsRate"]:.1f}%' if k["savingsRate"] is not None else f'{k["monthExpenseCount"]} 笔收支'
     c4 = (
         f'<label class="kpi-box kpi-clickable" for="kpi-d4">'
-        f'<div class="kpi-head-row"><p class="kpi-label">当月收支结余</p><span class="kpi-hint">明细 ▾</span></div>'
+        f'<div class="kpi-head-row"><p class="kpi-label">当月结余</p><span class="kpi-hint">明细</span></div>'
         f'<p class="kpi-val {cash_class}">{_escape(cash_value)}</p>'
-        f'<p class="kpi-foot">{_escape(cash_short)}</p>'
+        f'{foot(cash_short, cash_hint)}'
         f'</label>'
     )
     return c1 + c2 + c3 + c4
@@ -2224,7 +1429,7 @@ def _kpi_drawers(payload, scopes):
             f'<section class="kpi-drawer kpi-drawer-{idx}" aria-label="{_escape(title)}">'
             f'<div class="kpi-drawer-head"><h3 class="kpi-drawer-title">{_escape(title)}</h3>'
             f'<label class="kpi-close" for="kpi-d0">✕ 收起</label></div>'
-            f'{trend}{body}</section>'
+            f'<div class="dr-body">{trend}<div>{body}</div></div></section>'
         )
 
     # Drawer 1: Net worth waterfall
@@ -2335,60 +1540,86 @@ def _kpi_drawers(payload, scopes):
     ))
 
 
+ALLOCATION_COLORS = {
+    "个股权益": "stock", "现金货币": "cash", "债券固收": "bond", "宽基指数": "broad",
+    "行业主题权益": "sector", "多元基金": "sector", "行业基金": "sector", "多元/行业基金": "sector", "黄金商品": "gold",
+}
+
+
+def _hundred_cells(values):
+    """Hamilton apportionment with a one-cell floor for nonzero exposures."""
+    amounts = [decimal(v) for v in values]
+    total = sum(amounts, ZERO)
+    if total <= 0 or any(v < 0 for v in amounts) or sum(v > 0 for v in amounts) > 100:
+        return []
+    quotas = [100 * v / total for v in amounts]
+    counts = [max(int(q), int(q > 0)) for q in quotas]
+    while sum(counts) < 100:
+        i = max(range(len(counts)), key=lambda j: quotas[j] - counts[j])
+        counts[i] += 1
+    while sum(counts) > 100:
+        i = max((j for j, n in enumerate(counts) if n > 1), key=lambda j: counts[j] - quotas[j])
+        counts[i] -= 1
+    return counts
+
+
+def _market_strip(markets):
+    if not markets:
+        return ""
+    bars, legend = [], []
+    for r in markets:
+        idx = {"A股": 1, "美股": 2, "港股": 3}.get(r["market"], 4)
+        color = f"background:var(--mk-{idx})"
+        amount = _money(r["valueCny"], 2)
+        bars.append(f'<i style="flex:{r["valueCny"]};{color}"></i>')
+        legend.append(f'<li title="{amount}"><i style="{color}"></i>{_escape(r["market"])}'
+                      f'<b>{r["pct"]:.1f}%</b><span class="sr">{amount}</span></li>')
+    total = _money(sum(r["valueCny"] for r in markets))
+    return (f'<div class="mstrip"><div class="lbl"><span>直接持股市场分布</span><span>{total}</span></div>'
+            f'<div class="bar">{"".join(bars)}</div><ul>{"".join(legend)}</ul></div>')
+
+
 def _allocation(payload, scopes):
-    colors = ("var(--chart-a)", "var(--chart-b)", "var(--chart-c)", "#8b5cf6")
-    market_bar, legend = [], []
-    for i, row in enumerate(payload["markets"]):
-        pct, color = row["pct"], colors[i % len(colors)]
-        name = _escape(row["market"])
-        market_bar.append(f'<div class="stack-seg" style="width:{pct}%;background:{color}" title="{name} {pct}%"></div>')
-        legend.append(f'<div class="legend-row"><span><span class="dot" style="background:{color}"></span>'
-                      f'{name}</span><span>{_money(row["valueCny"])} ({pct:.1f}%)</span></div>')
-    empty = _notice("暂无在持证券")
-    alloc_by_owner = payload.get("allocByOwner") or {}
-    ov = payload.get("ownerViews") or {}
-    if payload.get("householdAllocation"):
-        scope_blocks = []
-        for sc, sc_name, _, slug in scopes:
-            data = alloc_by_owner.get(sc) or {"items": [], "totalCny": 0.0}
-            items = data.get("items") or []
-            if not items:
-                scope_blocks.append(f'<div class="only-{slug}">{_notice(f"{sc_name}暂无可穿透金融资产")}</div>')
-                continue
-            lt_bar, lt_legend = [], []
-            for row in items:
-                pct, color = row["pct"], row["color"]
-                name = _escape(row["label"])
-                lt_bar.append(f'<div class="stack-seg" style="width:{pct}%;background:{color}" title="{name} {pct}%"></div>')
-                lt_legend.append(
-                    f'<div class="legend-row"><span><span class="dot" style="background:{color}"></span>'
-                    f'{name}</span><span>{_money(row["valueCny"])} ({pct:.1f}%)</span></div>'
-                )
-            lt_head = f'{sc_name} {len(items)} 大类穿透占比 · {_money(data.get("totalCny"))}'
-            has_stocks = ((ov.get(sc) or {}).get("stocksCny") or 0) > 0 and bool(payload["markets"])
-            right_col = (
-                f'<div>{_notice("直接持仓股票市场分布")}'
-                f'<div class="stack-bar">{"".join(market_bar)}</div>'
-                f'<div class="legend-list">{"".join(legend) or empty}</div></div>'
-                if has_stocks else ""
-            )
-            grid_cls = "alloc-grid" if right_col else ""
-            scope_blocks.append(
-                f'<div class="only-{slug}">'
-                f'<div class="{grid_cls}">'
-                f'<div>{_notice(lt_head)}'
-                f'<div class="stack-bar">{"".join(lt_bar)}</div>'
-                f'<div class="legend-list">{"".join(lt_legend)}</div></div>'
-                f'{right_col}</div></div>'
-            )
-        alloc_tip = f'含股票、场外基金底层穿透、银行理财、黄金商品及现金货基；基准日 {payload.get("householdAllocAsOf") or payload["asOf"]}。'
-        return _block("大类资产穿透配置", "".join(scope_blocks), tip=alloc_tip)
-    return _block("市场分布", f'''
-      <div class="alloc-grid">
-        <div>{_notice("按折合人民币市值统计")}
-          <div class="stack-bar" id="market-bar">{''.join(market_bar)}</div>
-          <div class="legend-list" id="market-legend">{''.join(legend) or empty}</div></div>
-      </div>''')
+    blocks, meta = [], []
+    has_matrix = False
+    for sc, name, _, slug in scopes:
+        data = payload["allocByOwner"].get(sc, {})
+        items = data.get("items", [])
+        counts = _hundred_cells([r["valueCny"] for r in items])
+        if counts:
+            has_matrix = True
+            cells, legend, labels = [], [], []
+            for r, count in zip(items, counts):
+                color = ALLOCATION_COLORS.get(r["label"], "other")
+                swatch = f'<i style="background:var(--a-{color})"></i>'
+                cells.append(swatch * count)
+                amount = _money(r["valueCny"])
+                label = _escape(r["label"])
+                labels.append(f'{label} {r["pct"]:.1f}%')
+                legend.append(f'<div>{swatch}<span class="n">{label}<small>{amount}</small></span>'
+                              f'<span class="p">{r["pct"]:g}<small>%</small></span>'
+                              f'<span class="amt">{amount}</span></div>')
+            meta.append(f'<span class="only-{slug}">{_money(data["totalCny"])}</span>')
+            body = (f'<div class="alloc"><div class="waffle" role="img" aria-label="{"，".join(labels)}">'
+                    f'{"".join(cells)}</div><div class="wleg">{"".join(legend)}</div></div>')
+        else:
+            rows = [r for r in payload["householdAccounts"] if sc == "all" or r["owner"] == sc]
+            body = "".join(_list_item(_escape(r["account"]), _escape(r["basis"]), _money(r["amount_cny"], 2))
+                           for r in rows) or _notice(f"{name}暂无可穿透金融资产")
+        markets = payload["markets"]
+        if sc != "all":
+            values = defaultdict(float)
+            for holding in payload["accountHoldings"]:
+                if holding["owner"] == sc and holding.get("valueCny") and holding.get("price") is not None:
+                    values[holding["market"]] += holding["valueCny"]
+            total = sum(values.values())
+            markets = [dict(market=k, valueCny=v, pct=v * 100 / total) for k, v in values.items()] if total else []
+        blocks.append(f'<div class="only-{slug}">{body}{_market_strip(markets)}</div>')
+    tip = (f'含股票、场外基金底层穿透、银行理财、黄金商品及现金货基，基准日 {payload.get("householdAllocAsOf") or payload["asOf"]}。'
+           '每格约占 1%，按最大余数法取整，非零类别至少一格。以图例金额与实际占比为准。'
+           '无法按正值分配时列示账户汇总。')
+    return _block("大类资产穿透配置" if has_matrix else "账户净值汇总", "".join(blocks),
+                  meta="".join(meta), tip=tip)
 
 
 def _concentration_block(payload):
@@ -2548,7 +1779,7 @@ def _performance_block(payload):
             c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{max(16.0, bottom - stk_h - 6):.1f}" text-anchor="middle" style="fill:var(--warn);font-weight:600">缺报价</text>')
             c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 15}" text-anchor="middle" style="fill:var(--text);font-weight:600">{_escape(lbl)}</text>')
             c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 28}" text-anchor="middle" style="font-size:9.5px">本金{tot_in_w:.1f}</text>')
-            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 40}" text-anchor="middle" style="font-size:9.5px;fill:var(--muted-text)">待补报价</text>')
+            c1_parts.append(f'<text class="svg-txt" x="{cx:.1f}" y="{bottom + 40}" text-anchor="middle" style="font-size:9.5px;fill:var(--text-3)">待补报价</text>')
             nav_pts.append((cx, None, None, False, has_fund))
             continue
 
@@ -2576,7 +1807,7 @@ def _performance_block(payload):
                 if pnl_h >= 15.0:
                     c1_parts.append(
                         f'<text x="{cx:.1f}" y="{pnl_y + pnl_h / 2 + 3.5:.1f}" text-anchor="middle" '
-                        f'style="fill:#fff;font-size:9.5px;font-weight:600">+{pnl_w:.1f}</text>'
+                        f'style="fill:var(--on-accent);font-size:9.5px;font-weight:600">+{pnl_w:.1f}</text>'
                     )
         else:
             rem_h = max(0.0, nav_w / max_y * plot_h)
@@ -2748,7 +1979,7 @@ def _attribution_and_benchmark_block(payload):
     for lbl, xr, pnl, alpha, ex_pnl, is_self in bench_items:
         half_w = min(49.0, abs(xr) / max_abs_xirr * 47.0)
         left_pct = 50.0 if xr >= 0 else 50.0 - half_w
-        bar_col = "var(--accent-color)" if is_self else ("var(--pos)" if xr >= 0 else "var(--neg)")
+        bar_col = "var(--accent)" if is_self else ("var(--pos)" if xr >= 0 else "var(--neg)")
         name_html = f'<strong>{_escape(lbl)}</strong>' if is_self else _escape(lbl)
         bench_bars.append(
             f'<div class="attr-row"><span class="conc-name" title="{_escape(lbl)}">{name_html}</span>'
@@ -2983,18 +2214,10 @@ def _funds_and_bonds_block(payload, scopes, slug_map):
         '</div>'
     )
 
-    def _render_item(item, *, closed=False):
+    def _render_item(item):
         owner_slug = slug_map.get(item.get("owner", "all"), "all")
-        sub_note = f'<div class="cell-note">{_escape(item["note"])}</div>' if item.get("note") else ""
-        title_html = (
-            f'<div><span class="asset-primary">{_escape(item["name"])}</span>'
-            f'<span class="asset-sub">{_escape(item["account"])}'
-            f'{(" · " + _escape(item["subAccount"])) if item.get("subAccount") else ""}</span>'
-            f'{sub_note}</div>'
-        )
         st = item.get("status") or ("在持" if item["active"] else "已清仓")
-        status_cls = "badge-info" if "定投" in st else ("badge-ok" if item["active"] else "badge-warn")
-        status_html = f'<span class="badge {status_cls}">{_escape(st)}</span>'
+        st = {"active": "在持", "closed": "已清仓"}.get(st, st)
         if item.get("pnlCny") is not None:
             pct_str = f' ({item["returnPct"]:+.2f}%)' if item.get("returnPct") is not None else ""
             pnl_html = f'<span class="{_pnl(item["pnlCny"])}">{_escape(_money(item["pnlCny"], 2, signed=True))}{_escape(pct_str)}</span>'
@@ -3021,154 +2244,99 @@ def _funds_and_bonds_block(payload, scopes, slug_map):
                 val_html = _money(item["valueCny"], 2)
         else:
             val_html = "已清仓"
-        orig_disp = item.get("origDisplay") or "—"
+        account = " · ".join(filter(None, [item["account"], item.get("subAccount")]))
+        principal = _text(item.get("origDisplay"))
         cat = item.get("category") or "场外基金"
-        row_tuple = (
-            title_html,
-            _escape(cat),
-            status_html,
-            _escape(orig_disp),
-            f'<strong>{val_html if item["active"] else "¥0.00"}</strong>',
-            pnl_html,
-        )
-        acct_cell = _escape(item["account"])
-        if st and st not in ("在持", "已清仓"):
-            acct_cell += f' · {_escape(st)}'
-        cost_label = "原币余额" if cat == "货币基金 (T+0)" else "投入本金"
-        card_html = (
-            f'''<details class="m-row" data-owner="{owner_slug}">
-              <summary class="m-summary"><span class="m-top">
-                <span><span class="m-title">{_escape(item["name"])}</span><span class="m-meta">{_escape(cat)}</span></span>
-                <span class="m-value-group"><span class="m-val">{val_html}</span><span class="m-detail-icon" aria-hidden="true">⌄</span></span>
-              </span><span class="m-grid">
-                <span><span class="m-cell-label">账户</span>{acct_cell}</span>
-                <span><span class="m-cell-label">{cost_label}</span>{_escape(orig_disp)}</span>
-                <span><span class="m-cell-label">累计收益</span>{pnl_html}</span>
-              </span></summary>
-              <div class="m-detail"><div>状态 {_escape(st)}</div><div>核验日期 {_escape(item.get("asOf") or "—")}</div><div style="grid-column:1/-1">说明 {_escape(item.get("note") or "—")}</div></div>
-            </details>'''
-        )
-        return row_tuple, f' data-owner="{owner_slug}"', card_html
+        label = "原币余额" if cat == "货币基金 (T+0)" else "投入本金"
+        fields = [("产品", _text(item["name"])), ("账户", _text(account)), ("类别", _text(cat)),
+                  ("状态", _text(st)), (label, principal), ("当前市值", val_html if item["active"] else "¥0.00"),
+                  ("累计收益", pnl_html), ("核验日期", _text(item.get("asOf"))), ("说明", _text(item.get("note")))]
+        stamp = {"gold": "金", "wmp": "理", "mmf": "货"}.get(item.get("group"), "基")
+        badge = f'<span class="chip-s info">{_escape(st)}</span>' if st not in ("在持", "已清仓") else ""
+        summary_pnl = pnl_html
+        if item.get("pnlCny") is not None:
+            rate = f' {item["returnPct"]:+.1f}%' if item.get("returnPct") is not None else ""
+            summary_pnl = (f'<span class="{_pnl(item["pnlCny"])}">'
+                           f'{_money(item["pnlCny"], signed=True)}{rate}</span>')
+        return _dense_row(stamp, _escape(item["name"]) + badge, _escape(f"{cat} · {account}"), val_html,
+                          summary_pnl, fields, wide=(principal, _text(st)), attrs=f' data-owner="{owner_slug}"')
 
-    def _scope_view(subset, scope_cls, *, closed=False):
-        if not subset:
-            return f'<div class="fbscope fbscope-{scope_cls}">{_notice("暂无记录")}</div>'
-        rows, row_attrs, cards = [], [], []
-        for it in subset:
-            rt, ra, ch = _render_item(it, closed=closed)
-            rows.append(rt)
-            row_attrs.append(ra)
-            cards.append(ch)
-        tbl = _table(("产品与账户", "类别", "状态", "投入本金 / 原币", "当前市值", "累计收益"), rows, row_attrs=row_attrs)
-        return (
-            f'<div class="fbscope fbscope-{scope_cls}">'
-            f'<div class="desktop-only-table">{tbl}</div>'
-            f'<div class="mobile-cards">{"".join(cards)}</div>'
-            f'</div>'
-        )
+    def render(subset, scope):
+        groups = defaultdict(list)
+        if scope == "account":
+            for item in subset:
+                groups[item["account"], slug_map.get(item["owner"], "all")].append(item)
+        if groups:
+            def subtotal(group):
+                return sum(x["valueCny"] or 0 for x in group)
 
-    acct_groups = defaultdict(list)
-    for it in active_items:
-        acct_groups[(it["account"], slug_map.get(it.get("owner", "all"), "all"))].append(it)
-    grouped_html = []
-    for (acct_name, owner_slug), grp in sorted(acct_groups.items(), key=lambda kv: -sum((x["valueCny"] or 0) for x in kv[1])):
-        grp_sum = sum((x["valueCny"] or 0) for x in grp)
-        rows, row_attrs, cards = [], [], []
-        for it in grp:
-            rt, ra, ch = _render_item(it)
-            rows.append(rt)
-            row_attrs.append(ra)
-            cards.append(ch)
-        tbl = _table(("产品与账户", "类别", "状态", "投入本金 / 原币", "当前市值", "累计收益"), rows, row_attrs=row_attrs)
-        grouped_html.append(
-            f'<div class="acct-group" data-owner="{owner_slug}">'
-            f'<div class="acct-group-head"><span>{_escape(acct_name)}（{len(grp)} 项）</span>'
-            f'<span class="acct-group-val">{_money(grp_sum, 2)}</span></div>'
-            f'<div class="desktop-only-table">{tbl}</div>'
-            f'<div class="mobile-cards">{"".join(cards)}</div>'
-            f'</div>'
-        )
-    account_view = f'<div class="fbscope fbscope-account">{"".join(grouped_html) or _notice("暂无记录")}</div>'
+            body = "".join(
+                _group(f"{account} · {len(group)} 项", "".join(_render_item(x) for x in group),
+                       _money(subtotal(group), 2), attrs=f' data-owner="{owner}"')
+                for (account, owner), group in sorted(groups.items(), key=lambda pair: -subtotal(pair[1]))
+            )
+        else:
+            body = "".join(_render_item(x) for x in subset)
+        listing = _dense_list("fund", ("产品 / 类别", "本金 / 原币", "状态", "市值 / 累计收益"), body, grouped=bool(groups))
+        return f'<div class="fbscope fbscope-{scope}">{listing}</div>'
 
-    return _block(
-        "基金理财明细",
-        _scope_view(active_items, "active") + account_view + _scope_view(closed_items, "closed", closed=True),
-        fb_controls,
-        tip=fb_tip,
-        meta=meta_html,
-    )
+    return _block("基金理财明细", render(active_items, "active") + render(active_items, "account")
+                  + render(closed_items, "closed"), fb_controls, tip=fb_tip, meta=meta_html)
 
 
-def _holding_views(rows, scope):
+def _holding_views(rows, scope, slug_map):
     closed = scope == "closed"
-    labels = (
-        ("标的", "市场", "已实现损益", "累计净分红", "累计损益", "参考价") if closed else
-        ("账户与标的" if scope == "account" else "标的", "持股", "均价", "现价", "市值", "占比", "浮动损益", "累计损益")
-    )
-    head = "".join(
-        f'<th scope="col">{_sort_heading(label, "text" if i == 0 or closed and i == 1 else "number")}</th>'
-        for i, label in enumerate(labels)
-    )
-    table_rows, cards = [], []
+    labels = (("标的", "市场", "已实现损益", "累计净分红", "累计损益", "参考价") if closed else
+              ("账户与标的" if scope == "account" else "标的", "持股", "均价", "现价", "市值", "占比", "浮动损益", "累计损益", "涨跌幅"))
+    headers = [(label, "text" if i == 0 or closed and i == 1 else "number") for i, label in enumerate(labels)]
+    cards = []
     for row in rows:
-        symbol = row.get("symbol", "¥")
-        sub = row["account"] if scope == "account" else row["market"]
-        sub = _escape(f'{row["code"]} · {sub}')
-        name = _escape(row["name"])
-        pct = f' ({row["unrealPct"]:+.1f}%)' if row.get("unrealPct") is not None else ""
+        def dual_field(index, key, signed=True):
+            return labels[index], _dual(row, key, 2, signed=signed), row.get(key + "Cny"), row.get(key + "Orig")
+
+        symbol = row["symbol"]
         price = _escape(_money(row.get("price"), 2, symbol))
         avg = _escape(_money(row.get("avgCost"), 2, symbol))
-        realized = _dual(row, "realized", signed=True)
-        payout = _dual(row, "div", 2, signed=True)
-        pnl = _dual(row, "cum", signed=True)
-        note = f'<div class="warn-text">{_escape(row["note"])}</div>' if row.get("note") else ""
-        cells = [(f'<span class="asset-primary">{name}</span><span class="asset-sub">{sub}</span>{note}',
-                  row["name"], row["name"])]
+        sub = row["account"] if scope == "account" else row["market"]
+        caption = _escape(f'{row["code"]} · {sub}')
+        name = _escape(row["name"])
+        fields = [(labels[0], f"{name} · {caption}", row["name"])]
         if closed:
-            cells += [
-                (_escape(row["market"]), row["market"], row["market"]),
-                (_dual(row, "realized", 2, signed=True), row.get("realizedCny"), row.get("realizedOrig")),
-                (payout, row.get("divCny"), row.get("divOrig")),
-                (_dual(row, "cum", 2, signed=True), row.get("cumCny"), row.get("cumOrig")),
-                (price, row.get("price"), row.get("price")),
-            ]
-            headline = pnl
-            fields = (("已实现损益", realized), ("累计分红", payout), ("参考价", price))
+            fields.extend([("市场", _text(row["market"]), row["market"]), dual_field(2, "realized"),
+                           dual_field(3, "div"), dual_field(4, "cum"), ("参考价", price, row["price"])])
+            wide = (fields[2][1], fields[3][1], price)
+            value = _dual(row, "cum", signed=True)
+            secondary = "累计损益"
         else:
+            pct = f'{row["unrealPct"]:+.1f}%' if row.get("unrealPct") is not None else "—"
+            weight = row.get("weightPct") if row["valueCny"] is not None else None
+            weight_text = f"{weight:.1f}%" if weight is not None else "—"
+            fields.extend([("持股", _text(row["shares"]), row["sharesNum"]), ("均价", avg, row["avgCost"]),
+                           ("现价", price, row["price"]), dual_field(4, "value", False), ("占比", weight_text, weight),
+                           dual_field(6, "unreal"), dual_field(7, "cum"), ("涨跌幅", pct, row.get("unrealPct")),
+                           ("已实现损益", _dual(row, "realized", 2, signed=True)), ("净分红", _dual(row, "div", 2, signed=True))])
+            caption += f" · {weight_text}"
             value = _dual(row, "value")
-            unreal = _dual(row, "unreal", signed=True) + pct
-            weight = f'{row.get("weightPct", 0.0):.1f}%' if row.get("valueCny") is not None else "—"
-            cells += [
-                (_escape(row.get("shares", "0")), row.get("sharesNum"), row.get("sharesNum")),
-                (avg, row.get("avgCost"), row.get("avgCost")),
-                (price, row.get("price"), row.get("price")),
-                (value, row.get("valueCny"), row.get("valueOrig")),
-                (weight, row.get("weightPct") if row.get("valueCny") is not None else None,
-                 row.get("weightPct") if row.get("valueCny") is not None else None),
-                (unreal, row.get("unrealCny"), row.get("unrealOrig")),
-                (pnl, row.get("cumCny"), row.get("cumOrig")),
-            ]
-            headline = value + f'<span class="m-meta">{weight}</span>'
-            fields = (("持股 / 均价", f'{_escape(row.get("shares", "0"))} · {avg}'), ("最新价", price), ("浮动损益", unreal))
-        table_rows.append("<tr data-holding>" + "".join(
-            f'<td data-sort-cny="{_escape(cny)}" data-sort-orig="{_escape(orig)}">{value}</td>'
-            for value, cny, orig in cells
-        ) + "</tr>")
+            secondary = _dual(row, "unreal", signed=True)
+            if pct != "—":
+                secondary += f' <span class="{_pnl(row["unrealPct"])}">{pct}</span>'
+            wide = (f'{_text(row["shares"])} · {avg}', price, _dual(row, "cum", signed=True))
         breakdown = " / ".join(f'{b["account"]} {b["shares"]} 股，均价 {b["avgCost"]}'
                                for b in row.get("breakdown", ())) or row["account"]
-        grid = "".join(f'<span><span class="m-cell-label">{label}</span>{value}</span>' for label, value in fields)
-        cards.append(f'''<details class="m-row">
-          <summary class="m-summary"><span class="m-top">
-            <span><span class="m-title">{name}</span><span class="m-meta">{sub}</span></span>
-            <span class="m-value-group"><span class="m-val">{headline}</span><span class="m-detail-icon" aria-hidden="true">⌄</span></span>
-          </span><span class="m-grid">{grid}</span></summary>
-          <div class="m-detail"><div>累计总损益 {pnl}</div><div>已实现损益 {realized}</div>
-            <div>净分红 {payout}</div><div>剩余成本 {_dual(row, "cost", 2)}</div>
-            <div>账户分布 {_escape(breakdown)}</div><div>行情日期 {_escape(row.get("quoteDate", "-"))}</div>{note}
-          </div></details>''')
-    table = _table_markup(head, "".join(table_rows), len(labels))
-    return (f'<div class="scope scope-{scope}"><div class="desktop-only-table">{table}</div>'
-            f'<div class="mobile-cards">{"".join(cards) or _notice("暂无记录")}</div></div>')
+        fields.extend([("剩余成本", _dual(row, "cost", 2)), ("行情日期", _text(row.get("quoteDate"))),
+                       ("账户分布", _text(breakdown))])
+        if row.get("note"):
+            fields.append(("说明", _text(row["note"])))
+            name = '<i class="vdot"></i>' + name
+        attrs = ' data-holding'
+        if scope == "account":
+            attrs += f' data-owner="{slug_map.get(row["owner"], "all")}"'
+        cards.append(_dense_row(row["market"][:1], name, caption, value, secondary, fields, wide=wide,
+                                spark=_sparkline(row.get("prices", [])), attrs=attrs))
+    columns = (0, 2, 3, 5, 4) if closed else (0, "持股 / 均价", 3, 7, 4)
+    listing = _dense_list("hold", columns, "".join(cards), headers=headers,
+                          preferred=(4, 2, 3) if closed else (4, 6, 8, 0))
+    return f'<div class="scope scope-{scope}">{listing}</div>'
 
 
 def _list_item(title, subtitle, value, value_detail=""):
@@ -3189,39 +2357,6 @@ def _record_link(label, path, report_prefix):
         return _text(label)
     href = _escape(report_prefix + "../" + quote(path, safe="/"))
     return f'<a class="record-link" href="{href}">{_escape(label)}</a>'
-
-
-def _record_table(headers, rows, *, fields=(), filters=(), slug_map=None):
-    """Render one semantic table that becomes a list of labeled cards on narrow screens."""
-    head = "".join(
-        f'<th scope="col" role="columnheader">{_sort_heading(label, kind)}</th>'
-        for label, kind in headers
-    )
-    body = []
-    for row, values in rows:
-        attrs = "".join(
-            f' data-{field}="{_escape(slug_map.get(row[field], row[field]) if (field == "owner" and slug_map) else row[field])}"'
-            for field in fields
-        )
-        cells = "".join(
-            f'<td role="cell" data-label="{label}" data-sort-cny="{_escape(raw)}" data-sort-orig="{_escape(raw)}">'
-            f'<span>{value}</span></td>'
-            for (label, _), (value, raw) in zip(headers, values)
-        )
-        body.append(f'<tr role="row" data-ledger-row data-id="{_escape(row.get("id", ""))}"{attrs}>{cells}</tr>')
-    if not body:
-        return _notice("暂无记录")
-    controls = ""
-    if filters:
-        controls = '<div class="filter-bar" hidden>'
-        for field, label, choices in filters:
-            options = "".join(f'<option value="{_escape(value)}">{_escape(value)}</option>' for value in choices)
-            controls += (f'<label>{label}<select data-filter="{field}"><option value="">全部</option>'
-                         f'{options}</select></label>')
-        controls += ('<label>关键词<input type="search" data-filter="text"></label>'
-                     '<output aria-live="polite"></output></div>')
-    return (f'<div class="record-view">{controls}'
-            + _table_markup(head, "".join(body), len(headers), cards=True) + "</div>")
 
 
 def _plain_cells(*values):
@@ -3391,14 +2526,14 @@ def _weekly_trend(pts, drawer):
     pnl = drawer == 3
     if drawer == 1:
         title, change = "家庭资产周度曲线", "wowNetWorthCny"
-        series = [("netWorthCny", "家庭净资产", "var(--accent-color)"),
-                  ("financialCny", "金融资产", "var(--chart-b)"), stocks]
+        series = [("netWorthCny", "家庭净资产", "var(--chart-line)"),
+                  ("financialCny", "金融资产", "var(--chart-compare)"), stocks]
     elif drawer == 2:
         title, change = "在持投资周度曲线", "wowInvestCny"
-        series = [("investTotalCny", "在持投资合计", "var(--accent-color)"), stocks]
+        series = [("investTotalCny", "在持投资合计", "var(--chart-line)"), stocks]
     else:
         title, change = "投资累计损益周度曲线", "wowPnlCny"
-        series = [("investPnlCny", "全家庭累计损益", "var(--accent-color)"),
+        series = [("investPnlCny", "全家庭累计损益", "var(--chart-line)"),
                   ("stocksPnlCny", "直持股票累计损益", "var(--chart-c)")]
 
     def delta(point, key=change):
@@ -3523,78 +2658,90 @@ def _weekly_trend(pts, drawer):
     )
 
 
+def _account_group(row, kinds):
+    if row["amount_cny"] == 0:
+        return "已登记零余额"
+    if row["basis"] in ("房产", "负债"):
+        return row["basis"]
+    kind = kinds.get(row["account_id"])
+    if kind == "bank" and ("公积金" in row["account"] or "provident" in row["account_id"].lower()):
+        return "住房公积金"
+    return {"bank": "银行与现金", "wallet": "银行与现金", "brokerage": "证券账户",
+            "wealth": "基金与理财", "fund_platform": "基金与理财"}.get(kind, "其他金融资产")
+
+
 def _household(payload, scopes, slug_map):
-    ov = payload.get("ownerViews") or {}
-    asset_rows = [r for r in payload["householdAccounts"] if r.get("basis") != "负债"]
-    debt_rows = [r for r in payload["householdAccounts"] if r.get("basis") == "负债"]
+    members = {m["id"]: m["name"] for m in payload["members"]}
+    summaries = []
+    for sc, name, _, slug in scopes:
+        m = payload["ownerViews"][sc]
+        assets, debts = m["grossCny"], m["debtCny"]
+        scale = max(assets, debts, 1)
+        ratio = f'{m["debtRatioPct"]:.1f}%'
+        bars, legend = [], []
+        for key, label, color in (("financialCny", "金融", "stock"), ("propertyCny", "房产", "bond")):
+            amount = m[key]
+            if amount > 0:
+                bars.append(f'<i style="flex:{amount};background:var(--a-{color})"></i>')
+            legend.append(f'<span><i style="background:var(--a-{color})"></i>{label} {_money(amount)}</span>')
+        summaries.append(f'''
+          <div class="only-{slug}">
+            <div class="bs-top">
+              <div class="bs-hero"><div class="lbl">{_escape(name)}净资产</div>
+                <div class="big"><span class="cur">¥</span>{_money(m["netWorthCny"], symbol="")}</div>
+              </div>
+              <div class="section-bar">
+                <div class="row"><span>资产</span><div class="track" style="width:{max(0, assets)/scale:.4%}">{"".join(bars)}</div></div>
+                <div class="row"><span>负债</span><div class="track"><i class="hatch" style="width:{debts/scale:.4%}"></i></div></div>
+                <div class="legend">{"".join(legend)}<span><i class="hatch"></i>负债 {ratio}</span></div>
+              </div>
+            </div>
+            <div class="bs-eq">
+              <div><div class="k">总资产</div><div class="v">{_money(assets)}</div><div class="s">金融 + 房产估值</div></div>
+              <div><div class="k">总负债</div><div class="v">{_money(debts)}</div><div class="s">共 {m["debtCount"]} 项</div></div>
+              <div><div class="k">资产负债率</div><div class="v">{ratio}</div><div class="s">房净 {_wan_short(m["homeEquityCny"])}</div></div>
+            </div>
+          </div>''')
 
-    summary_blocks = []
-    for sc, sn, _, slug in scopes:
-        m = ov.get(sc) or {}
-        label_prefix = "家庭" if sc == "all" else sn
-        cards_html = "".join((
-            f'<div class="perf-kpi"><p class="perf-kpi-label">{_escape(label_prefix)}净资产</p>'
-            f'<p class="perf-kpi-val">{_money(m.get("netWorthCny"))}</p>'
-            f'<p class="kpi-foot">金融 {_money(m.get("financialCny"))} + 房产净值 {_money(m.get("homeEquityCny"))}</p></div>',
-            f'<div class="perf-kpi"><p class="perf-kpi-label">{_escape(label_prefix)}总资产（含未扣贷房产）</p>'
-            f'<p class="perf-kpi-val">{_money(m.get("grossCny"))}</p>'
-            f'<p class="kpi-foot">金融资产 {_money(m.get("financialCny"))} + 房产估值 {_money(m.get("propertyCny"))}</p></div>',
-            f'<div class="perf-kpi"><p class="perf-kpi-label">{_escape(label_prefix)}总负债</p>'
-            f'<p class="perf-kpi-val">{_money(m.get("debtCny"))}</p>'
-            f'<p class="kpi-foot">共 {m.get("debtCount", 0)} 项 · 资产负债率 {m.get("debtRatioPct", 0):.1f}%</p></div>',
+    groups = defaultdict(list)
+    headers = (("账户", "text"), ("资产口径", "text"), ("折合人民币", "number"), ("说明", "text"))
+    for row in payload["householdAccounts"]:
+        member = members.get(row["owner"], "家庭")
+        basis, amount = row["basis"], row["amount_cny"]
+        status = "已核验" if row.get("verified") else "待核验"
+        fields = [("账户", _text(row["account"]), row["account"]), ("口径", _text(basis), basis),
+                  ("折合人民币", _money(amount, 2), amount), ("说明", _text(row["note"]), row["note"]),
+                  ("成员", _text(member)), ("核验状态", status)]
+        group = _account_group(row, payload.get("accountKinds", {}))
+        groups[group].append(_dense_row(
+            member[:1], _text(row["account"]), _escape(f"{member} · {basis}"), _money(amount, 2), status, fields,
+            wide=(_text(member), _text(row["note"])), attrs=f' data-owner="{slug_map.get(row["owner"], "all")}"',
         ))
-        summary_blocks.append(f'<div class="perf-kpis only-{slug}">{cards_html}</div>')
+    order = ("银行与现金", "住房公积金", "证券账户", "基金与理财", "其他金融资产", "房产", "负债", "已登记零余额")
+    accounts = "".join(_group(label, "".join(groups[label])) for label in order if label in groups)
+    listing = _dense_list("acct", (0, "成员", 3, 2), accounts, headers=headers, grouped=True)
 
-    def _acct_table(rows_list, basis_header):
-        data = (
-            (row, _plain_cells(row["account"], row["basis"])
-             + [(_money(row["amount_cny"], 2), row["amount_cny"])] + _plain_cells(row["note"]))
-            for row in rows_list
-        )
-        return _record_table(
-            (("账户", "text"), (basis_header, "text"), ("折合人民币", "number"), ("说明", "text")),
-            data,
-            fields=("owner",),
-            slug_map=slug_map,
-        )
-
-    debt_section = ""
-    if debt_rows:
-        debt_summary = "".join(
-            f'<span class="only-{slug}">展开{_escape("家庭" if sc == "all" else sn)}负债明细（共 {(ov.get(sc) or {}).get("debtCount", 0)} 项 · 合计 {_money((ov.get(sc) or {}).get("debtCny"), 2)}）</span>'
-            for sc, sn, _, slug in scopes
-        )
-        debt_section = f'<details class="ledger-expand"><summary>{debt_summary}</summary>' + _acct_table(debt_rows, "负债口径") + "</details>"
-    asset_summary = "".join(
-        f'<span class="only-{slug}">展开{_escape("家庭" if sc == "all" else sn)}资产分账户明细（共 {(ov.get(sc) or {}).get("assetCount", 0)} 项 · 合计 {_money((ov.get(sc) or {}).get("grossCny"), 2)}）</span>'
-        for sc, sn, _, slug in scopes
-    )
-    asset_section = f'<details class="ledger-expand"><summary>{asset_summary}</summary>' + _acct_table(asset_rows, "资产口径") + "</details>"
-
-    items = (
-        (row, _plain_cells(row["account"], row["date"], row["typeLabel"])
-         + [(f'{_escape(row["amount"])} {_escape(row["currency"])}', row["amount"]),
-            (_money(row["amountCny"], 2), row["amountCny"]),
-            (_badge(row["verification"], row["verified"]), row["verification"])]
-         + _plain_cells(row["note"], row["source"]))
-        for row in payload["snapshotItems"]
-    )
-    snapshots_table = _record_table(
-        (("账户", "text"), ("快照日", "text"), ("项目", "text"), ("原币金额", "number"),
-         ("折合人民币", "number"), ("核验状态", "text"), ("说明", "text"), ("来源", "text")), items,
-    )
-    return _block("家庭资产负债表",
-                  "".join(summary_blocks)
-                  + debt_section
-                  + asset_section
-                  + f'<details class="ledger-expand"><summary>展开全部原始快照明细（共 {len(payload["snapshotItems"])} 条）</summary>'
-                  + snapshots_table + "</details>",
+    snapshots = []
+    snap_headers = (("账户", "text"), ("快照日", "text"), ("项目", "text"), ("原币金额", "number"),
+                    ("折合人民币", "number"), ("核验状态", "text"), ("说明", "text"), ("来源", "text"))
+    for r in payload["snapshotItems"]:
+        raw = (r["account"], r["date"], r["typeLabel"], r["amount"], r["amountCny"], r["verification"], r["note"], r["source"])
+        original = _escape(f'{r["amount"]} {r["currency"]}')
+        shown = [_text(v) for v in raw]
+        shown[3:6] = [original, _money(r["amountCny"], 2), _badge(r["verification"], r["verified"])]
+        fields = [(label, content, key) for (label, _), content, key in zip(snap_headers, shown, raw)]
+        snapshots.append(_dense_row(r["typeLabel"][:1], shown[0], f"{shown[1]} · {shown[2]}",
+                                    shown[4], shown[5], fields, wide=(shown[1], original)))
+    raw_list = _dense_list("acct", (0, 1, 3, 4), "".join(snapshots), headers=snap_headers)
+    return _block("家庭资产负债表", "".join(summaries) + listing
+                  + f'<details class="xp"><summary>原始快照明细 · {len(snapshots)} 条</summary>{raw_list}</details>',
                   tip=" ".join(payload["householdCoverage"]))
 
 
 def _policies_block(payload, report_prefix, slug_map):
+    names = {member["id"]: member["name"] for member in payload["members"]}
     coverage = "".join(
-        f'<li><strong>{_escape(member)}</strong>{_badge(f"生效 {count} 张" if count else "待补保单", count)}</li>'
+        f'<li><strong>{_escape(names.get(member, member))}</strong>{_badge(f"生效 {count} 张" if count else "待补保单", count)}</li>'
         for member, count in payload["policyCoverage"]
     )
     policy_alerts = [
@@ -3619,7 +2766,7 @@ def _policies_block(payload, report_prefix, slug_map):
          + _plain_cells(row["renewal_date"])
          + [(_badge(row["status"], row["status"] == "生效"), row["status"])]
          + _plain_cells(row["gap"], row["source"])
-         + [(_record_link("详情", row["detailPath"], report_prefix) if row["detailPath"] else "—", row["detailPath"])])
+         + [(_record_link("详情", row["detailPath"], report_prefix) if row["detailPath"] else _text(row.get("detail")), row["detailPath"] or row.get("detail"))])
         for row in payload["policies"]
     )
     headers = (("被保人", "text"), ("险种", "text"), ("产品", "text"), ("保障摘要", "text"),
@@ -3630,26 +2777,59 @@ def _policies_block(payload, report_prefix, slug_map):
                       if row["status"] == "生效" and row.get("annual_premium") and row.get("currency") == "CNY"), ZERO)
     meta = f'生效 {active_count} 张 · 年保费 {_money(float(total_prem), 0)}' if active_count else ""
     cov_strip = f'<ul class="coverage-strip">{coverage}</ul>' if coverage else ""
-    return _block(
-        "家庭保单",
-        alert_html + cov_strip + _record_table(headers, rows, fields=("owner",), slug_map=slug_map),
-        meta=meta,
-    )
+    groups = defaultdict(list)
+    for row, cells in rows:
+        fields = [(label, value, raw) for (label, _), (value, raw) in zip(headers, cells)]
+        renewal = row["renewal_date"]
+        hint = renewal or "续保日待补"
+        if renewal and row["status"] == "生效":
+            try:
+                days = (date.fromisoformat(renewal) - date.fromisoformat(payload["asOf"])).days
+                hint = f"{days} 天后续保" if days > 0 else ("今日续保" if days == 0 else f"已过续保日 {-days} 天")
+            except ValueError:
+                pass
+        title = (f'<span>{_text(row["product"])}</span>'
+                 f'<span class="chip-s">{_escape(row["status"])}</span>')
+        if row.get("annual_premium") and row["currency"] == "CNY":
+            premium = _money(decimal(row["annual_premium"]))
+        else:
+            premium = cells[4][0]
+        groups[row["member"]].append(_dense_row(
+            row["category"][:1], title, _escape(f'{row["category"]} · {row["coverage"]}'),
+            premium, _escape(hint), fields, wide=(cells[3][0], cells[5][0]),
+            attrs=f' data-owner="{slug_map.get(row["owner"], "all")}"',
+        ))
+    body = "".join(_group(names.get(member, member), "".join(cards)) for member, cards in groups.items())
+    return _block("家庭保单", alert_html + cov_strip
+                  + _dense_list("pol", (2, 3, 5, 4), body, headers=headers, grouped=True), meta=meta)
 
 
-def _monthly_expenses_block(payload):
-    rows = (
-        (row, _plain_cells(row["month"], row["count"])
-         + [(_money(row[key], 2, signed=key == "netCny") if row["count"] > row["missing"] else "—",
-             row[key] if row["count"] > row["missing"] else None)
-            for key in ("incomeCny", "expenseCny", "netCny")]
-         + [(f'{row["rate"]:.1f}%' if row["rate"] is not None else "—", row["rate"])]
-         + _plain_cells(row["missing"]))
-        for row in payload["monthlyExpenses"]
-    )
+def _monthly_expenses_block(payload, prefix):
+    archives = {month: _escape(prefix + quote(path, safe="/")) for month, _, path in payload.get("periodArchives", ())}
     headers = (("月份", "text"), ("笔数", "number"), ("折合收入", "number"), ("折合支出", "number"),
                ("折合结余", "number"), ("储蓄率", "number"), ("缺汇率笔数", "number"))
-    return _block("月度收支汇总", _record_table(headers, rows))
+    months = payload["monthlyExpenses"]
+    scale = max([1] + [max(r["incomeCny"], r["expenseCny"]) for r in months])
+    body = []
+    for r in months:
+        month = r["month"]
+        known = r["count"] > r["missing"]
+        rate = f'{r["rate"]:.1f}%' if r["rate"] is not None else "—"
+        fields = [("月份", month, month), ("笔数", r["count"], r["count"])]
+        for label, key in (("折合收入", "incomeCny"), ("折合支出", "expenseCny"), ("折合结余", "netCny")):
+            amount = r[key] if known else None
+            fields.append((label, _money(amount, 2, signed=key == "netCny"), amount))
+        fields.extend([("储蓄率", rate, r["rate"]), ("缺汇率笔数", r["missing"], r["missing"])])
+        if month in archives:
+            fields.append(("历史结单", f'<a href="{archives[month]}">查看月度看板 →</a>'))
+        bars = (f'<span class="mbars"><span class="in" style="width:{r["incomeCny"]/scale:.3%}"></span>'
+                f'<span class="ex" style="width:{r["expenseCny"]/scale:.3%}"></span></span>')
+        net = f'<span class="{_pnl(r["netCny"])}">{fields[4][1]}</span>'
+        sub = f'{r["count"]} 笔 · 储蓄率 {rate}' if not r["missing"] else f'{r["missing"]} 笔缺汇率'
+        body.append(_dense_row(month, "", "", net, sub, fields, bars=bars))
+    legend = ('<div class="mleg"><span><i style="background:var(--accent)"></i>收入</span>'
+              '<span><i style="background:var(--line-3)"></i>支出</span></div>')
+    return _block("月度收支汇总", legend + _dense_list("mrow", (), "".join(body), headers=headers))
 
 
 def _expense_note_display(row):
@@ -3661,41 +2841,72 @@ def _expense_note_display(row):
     return note or "—"
 
 
-def _expense_table_html(expenses, *, filters=(), fields=()):
+def _record_view(records, kinds, headers, columns, *, kind="trade", period=False):
+    """Keep the full ledger searchable and readable even when scripting is disabled."""
+    if not records:
+        return _notice("暂无记录")
+    controls = "".join(
+        f'<button type="button" data-kind="{key}" aria-pressed="false">{label}</button>' for key, label in kinds
+    )
+    chips = []
+    for field, label in (("month", "月份"), ("account", "账户")):
+        if period and field == "month":
+            continue
+        values = sorted({r[field] for r, _, _ in records}, reverse=field == "month")
+        options = "".join(f'<option>{_escape(v)}</option>' for v in values if v)
+        chips.append(f'<label class="fchip"><span>{label}</span><select data-filter="{field}" aria-label="{label}">'
+                     f'<option value="">全部{label}</option>{options}</select></label>')
+    groups = defaultdict(list)
+    for r, category, render in sorted(records, key=lambda entry: entry[0]["date"], reverse=True):
+        attrs = (f' data-ledger-row data-id="{_escape(r["id"])}" data-kind="{category}"'
+                 f' data-month="{_escape(r["month"])}" data-account="{_escape(r["account"])}"')
+        groups[r["month"]].append(_dense_row(**render, attrs=attrs))
+    rows = "".join(_group(month, "".join(items), f"{len(items)} 笔", sticky=True) for month, items in groups.items())
+    listing = _dense_list(kind, columns, rows, headers=headers, grouped=True)
+    return (
+        f'<div class="record-view" data-clip="{len(records) if period else 6}">'
+        f'<div class="filter-bar" hidden><div class="fseg">{controls}</div>{"".join(chips)}'
+        '<button type="button" class="fsearch" aria-label="搜索" aria-expanded="false">'
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">'
+        '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>'
+        '<output aria-live="polite"></output></div>'
+        '<div class="fsearch-row"><input type="search" data-filter="text" placeholder="搜索名称、账户或备注" aria-label="关键词">'
+        '<button type="button">取消</button></div>'
+        f'{listing}<p class="no-results notice-line" hidden>没有匹配记录</p>'
+        '<button class="more" type="button" hidden></button></div>'
+    )
+
+
+def _expense_table_html(expenses, *, period=False):
     headers = (("日期", "text"), ("类型", "text"), ("分类", "text"),
                ("金额", "number"), ("账户", "text"), ("事项说明", "text"))
-
-    def make_cells(row):
+    records = []
+    for row in expenses:
         cat = " / ".join(filter(None, (row["category"], row["subcategory"])))
-        amt_str = _money(row["amountCny"], 2) if row["amountCny"] is not None else f'{row["amount"]} {row["currency"]}（缺汇率）'
+        amount = row["amountCny"]
+        value = _money(amount, 2) if amount is not None else _escape(f'{row["amount"]} {row["currency"]}（缺汇率）')
         note = _expense_note_display(row)
-        note_html = f'<span class="note-clip" title="{_escape(note)}">{_escape(note)}</span>'
-        return (
-            _plain_cells(row["date"], row["typeLabel"], cat)
-            + [(amt_str, row["amountCny"])]
-            + _plain_cells(row["account"])
-            + [(note_html, note)]
-        )
-
-    rows = ((row, make_cells(row)) for row in expenses)
-    return f'<div class="exp-table-clean">{_record_table(headers, rows, fields=fields, filters=filters)}</div>'
+        raw = (row["date"], row["typeLabel"], cat, amount, row["account"], note)
+        fields = [(label, value if i == 3 else _text(key), key) for i, ((label, _), key) in enumerate(zip(headers, raw))]
+        records.append((row, row["type"], dict(
+            stamp=row["typeLabel"][:1], title=_text(row.get("note") or cat),
+            subtitle=_escape(f'{row["date"][5:]} · {row["account"]}'), value=value, secondary=_text(cat),
+            fields=fields, wide=(_text(row["account"]), _text(cat)),
+        )))
+    return _record_view(records, (("", "全部"), ("income", "收入"), ("expense", "支出")),
+                        headers, (5, 4, 2, 3), kind="exp", period=period)
 
 
 def _expense_ledger_block(payload):
-    period = payload["period"]
-    categories = "".join(_list_item(
-        _escape(f'{row["type"]} · {row["category"]}'), "", _money(row["amountCny"], 2)
-    ) for row in payload["expenseCategories"])
+    categories = defaultdict(list)
+    for row in payload["expenseCategories"]:
+        categories[row["type"]].append((row["category"], row["amountCny"], []))
+    ratios = "".join(f'<h3>当月{_escape(label)}分类</h3>' + _ratio_rows_html(items, sum(x[1] for x in items))
+                     for label, items in categories.items())
     missing = payload["kpis"]["missingExpenses"]
     missing_note = _notice(f'{len(missing)} 笔缺汇率，未计入折算合计。') if missing else ""
-    expenses = payload["expenseRows"]
-    filters = _ledger_filters(expenses)
-    return _block(
-        "收支明细",
-        f'<h3>{"本期" if period else "当月"}收支分类</h3><div id="expense-box">'
-        + (categories or _notice("暂无已折算收支")) + missing_note + "</div>"
-        + '<h3>逐笔收支</h3>' + _expense_table_html(expenses, fields=("month", "account"), filters=filters),
-    )
+    return (_block("收支明细", (ratios or _notice("暂无已折算收支")) + missing_note)
+            + _block("逐笔收支", _expense_table_html(payload["expenseRows"])))
 
 
 def _period_archives_block(payload, report_prefix):
@@ -3706,62 +2917,51 @@ def _period_archives_block(payload, report_prefix):
     return _block("历史结单", f'<ul class="archive-links">{body}</ul>' if body else _notice("暂无历史结单"))
 
 
-def _ledger_filters(rows):
-    return (
-        ("month", "月份", sorted({row["month"] for row in rows}, reverse=True)),
-        ("account", "账户", sorted({row["account"] for row in rows})),
-    )
-
-
 def _full_ledgers_block(payload, report_prefix):
-    trades = [row | {"month": row["date"][:7]} for row in payload["allTrades"]]
-    flows = [row | {"month": row["date"][:7]} for row in payload["allFlows"]]
-    trade_headers = (
-        ("日期", "text"), ("账户", "text"), ("市场", "text"), ("标的", "text"), ("方向", "text"),
-        ("数量", "number"), ("成交价", "number"), ("费用", "number"), ("核验状态", "text"),
-        ("关联决策", "text"), ("备注", "text"),
-    )
-    flow_headers = (
-        ("日期", "text"), ("账户", "text"), ("业务类型", "text"), ("关联标的", "text"), ("原币金额", "number"),
-        ("核验状态", "text"), ("摘要说明", "text"),
-    )
-
-    def trade_cells(row):
-        asset = f'{row["name"]} · {row["code"]}' if row["name"] != row["code"] else row["code"]
-        return (
-            _plain_cells(row["date"], row["account"], row["market"], asset, row["side"], row["quantity"])
-            + [(_escape(f'{row["price"]} {row["currency"]}'), row["price"]),
-               (_escape(f'{row["fee"]} {row["currency"]}') if row["fee"] else "待核", row["fee"]),
-               (_badge(row["verification"], row["verified"]), row["verification"]),
-               (_record_link(row["plan"], row["planPath"], report_prefix), row["plan"])]
-            + _plain_cells(row["note"])
-        )
-
-    def flow_cells(row):
-        return (
-            _plain_cells(row["date"], row["account"], row["type"], row["asset"])
-            + [(_escape(f'{row["amount"]} {row["currency"]}'), row["amount"]),
-               (_badge(row["verification"], row["verified"]), row["verification"])]
-            + _plain_cells(row["note"])
-        )
-
-    sections = []
-    for label, headers, rows, cell_fn in (
-        ("证券成交", trade_headers, trades, trade_cells),
-        ("资金流水", flow_headers, flows, flow_cells),
-    ):
-        records = [(row, cell_fn(row)) for row in rows]
-        if payload["period"]:
-            sections.append(f'<h3>{label}</h3>' + _record_table(headers, records))
-        else:
-            sections.append(
-                f'<h3>近期{label}</h3>' + _record_table(headers, records[:15])
-                + f'<details class="ledger-expand"><summary>展开全部{label}（共 {len(rows)} 笔）</summary>'
-                + _record_table(headers, records, fields=("month", "account"), filters=_ledger_filters(rows))
-                + "</details>"
-            )
-    return _block("本期成交流水" if payload["period"] else "证券流水台账",
-                  "".join(sections))
+    headers = (("日期", "text"), ("账户", "text"), ("标的 / 事项", "text"), ("方向 / 业务类型", "text"),
+               ("原币金额", "number"), ("核验状态", "text"), ("备注", "text"), ("市场", "text"),
+               ("数量", "number"), ("成交价", "number"), ("费用", "number"), ("关联决策", "text"))
+    records = []
+    for kind, rows in (("trade", payload["allTrades"]), ("flow", payload["allFlows"])):
+        for r in rows:
+            currency = _escape(r["currency"])
+            if kind == "trade":
+                asset = f'{r["name"]} · {r["code"]}' if r["code"] != r["name"] else r["code"]
+                action = r["side"]
+                amount = decimal(r["quantity"]) * decimal(r["price"])
+                price = f'{_text(r["price"])} {currency}'
+                fee = f'{_text(r["fee"])} {currency}' if r["fee"] else "待核"
+                plan = _record_link(r["plan"], r["planPath"], report_prefix)
+                wide = (_text(r["quantity"]), price, fee)
+                caption = f'{_text(r["quantity"])} × {_text(r["price"])}'
+                extra = [("市场", _text(r["market"]), r["market"]), ("数量", wide[0], r["quantity"]),
+                         ("成交价", price, r["price"]), ("费用", fee, r["fee"]), ("关联决策", plan, r["plan"]),
+                         ("委托号", _text(r.get("orderId"))), ("成交额", f"{_shares_str(amount)} {currency}")]
+            else:
+                action = r["type"]
+                asset = r["asset"] or action
+                amount = decimal(r["amount"])
+                wide = ("—", "—", "—")
+                caption = _text(action)
+                extra = []
+            stamp = {"股息分红": "息", "股息税": "税", "利息": "息"}.get(action, action[:1])
+            raw = [r["date"], r["account"], asset, action, amount, r["verification"], r["note"]]
+            shown = [_text(v) for v in raw]
+            shown[4] = f"{_shares_str(amount)} {currency}"
+            shown[5] = _badge(r["verification"], r["verified"])
+            fields = [(label, value, key) for (label, _), value, key in zip(headers, shown, raw)]
+            value = f"{_fmt(amount)}<small>{currency}</small>"
+            title = _text(asset)
+            if not r["verified"]:
+                title = '<i class="vdot"></i>' + title
+            records.append((r | {"month": r["date"][:7]}, kind, dict(
+                stamp=stamp, title=title, subtitle=_escape(f'{r["date"][5:]} · {r["account"]}'),
+                value=value, secondary=caption, fields=fields + extra, wide=wide,
+            )))
+    body = _record_view(records, (("", "全部"), ("trade", "成交"), ("flow", "资金")),
+                        headers, (2, 8, 9, 10, 4), period=bool(payload["period"]))
+    meta = f'成交 {len(payload["allTrades"])} · 资金 {len(payload["allFlows"])}'
+    return body if payload["period"] else _block("证券流水台账", body, meta=meta)
 
 
 def _event_block(payload):
@@ -4057,7 +3257,7 @@ def _format_attention_item(kind, text, acct_labels, *, issue=None):
     return (1, "核对账务对账项", _shorten_reason(text, 44), "待处理", "pill-md", "账务核对")
 
 
-def _attention_banner(payload):
+def _attention_banner(payload, caution=""):
     acct_labels = dict(payload.get("accountLabels") or {})
     for row in payload.get("householdAccounts") or ():
         if row.get("account_id") and row.get("account"):
@@ -4088,13 +3288,15 @@ def _attention_banner(payload):
             seen_raw.add(msg)
             actions.append(_format_attention_item(cat, msg, acct_labels))
 
-    if not actions:
-        if any(not c.get("usable") for c in (payload.get("freshness") or {}).get("benchmarks", {}).values()):
-            return ""
-        return '<p class="notice-line" id="signals-overview">账务已平账 · 数据均新鲜</p>'
-
+    checks = (payload.get("freshness") or {}).get("benchmarks", {})
+    usable = sum(bool(c.get("usable")) for c in checks.values())
+    market = f"行情 {usable}/{len(checks)} 可用" if checks else "暂无宽基行情"
+    detail = _market_check(payload)
+    if not detail and checks:
+        detail = _notice(" · ".join(f'{key} {check.get("latest_date") or "可用"}' for key, check in checks.items()))
     actions.sort(key=lambda it: it[0])
     has_danger = any(it[0] == 0 for it in actions)
+    blocked = any(issue.get("severity") == "P0" for issue in audit_anomalies.get("统一审计") or ())
     bucket_counts = defaultdict(int)
     for it in actions:
         bucket_counts[it[5]] += 1
@@ -4113,61 +3315,17 @@ def _attention_banner(payload):
         + f'</div><span class="attn-pill {pcls}">{_escape(pill)}</span></div>'
         for _, act, why, pill, pcls, _ in actions
     )
-    cls = "attention-banner is-danger" if has_danger else "attention-banner"
+    if not actions:
+        fresh = "数据均新鲜" if usable == len(checks) else "宽基待更新"
+        head = f"账务已平衡 · {fresh}" if payload.get("householdAccounts") else "暂无待处理项"
+    danger = ' is-danger' if has_danger else (' needs-action' if actions or usable < len(checks) else '')
+    severity = "阻断 · " if blocked else "优先 · " if has_danger else ""
+    summary = f"{severity}{head.split(' · ')[0] if actions else head} · {market}"
     return (
-        f'<details class="{cls}" id="signals-overview">'
-        f'<summary><span class="attn-sum-text"><i class="attn-dot"></i>{_escape(head)}</span>'
-        f'<span class="attn-chev">▸</span></summary>'
-        f'<div class="attn-list">{rows_html}</div></details>'
+        f'<details class="status{danger}" id="signals-overview">'
+        f'<summary><span class="txt"><i class="dot"></i>{_escape(summary)}</span><span class="arrow">⌄</span></summary>'
+        f'{_notice(head)}{caution}{rows_html}{detail}</details>'
     )
-
-
-EXPENSE_CLEAN_CSS = """
-.exp-table-clean th:nth-child(1),.exp-table-clean td:nth-child(1),
-.exp-table-clean th:nth-child(2),.exp-table-clean td:nth-child(2),
-.exp-table-clean th:nth-child(3),.exp-table-clean td:nth-child(3),
-.exp-table-clean th:nth-child(4),.exp-table-clean td:nth-child(4),
-.exp-table-clean th:nth-child(5),.exp-table-clean td:nth-child(5){white-space:nowrap}
-.exp-table-clean th:nth-child(2),.exp-table-clean td:nth-child(2),
-.exp-table-clean th:nth-child(3),.exp-table-clean td:nth-child(3),
-.exp-table-clean th:nth-child(5),.exp-table-clean td:nth-child(5),
-.exp-table-clean th:nth-child(6),.exp-table-clean td:nth-child(6){text-align:left}
-.exp-table-clean td:nth-child(6){max-width:260px}
-.exp-table-clean .note-clip{display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.inv-table-clean th:nth-child(1),.inv-table-clean td:nth-child(1),
-.inv-table-clean th:nth-child(2),.inv-table-clean td:nth-child(2),
-.inv-table-clean th:nth-child(3),.inv-table-clean td:nth-child(3),
-.inv-table-clean th:nth-child(4),.inv-table-clean td:nth-child(4),
-.inv-table-clean th:nth-child(5),.inv-table-clean td:nth-child(5){white-space:nowrap}
-.inv-table-clean th:nth-child(2),.inv-table-clean td:nth-child(2),
-.inv-table-clean th:nth-child(3),.inv-table-clean td:nth-child(3),
-.inv-table-clean th:nth-child(4),.inv-table-clean td:nth-child(4),
-.inv-table-clean th:nth-child(6),.inv-table-clean td:nth-child(6){text-align:left}
-.inv-table-clean td:last-child{max-width:240px}
-.inv-table-clean .note-clip{display:block;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-"""
-
-PERIOD_STMT_CSS = EXPENSE_CLEAN_CSS + """
-.stmt-nav-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--text);text-decoration:none;font-size:12.5px;font-weight:600;white-space:nowrap}
-.stmt-nav-btn:hover{border-color:var(--accent-color);color:var(--accent-color)}
-.ratio-list{display:flex;flex-direction:column;gap:12px}
-.ratio-item{display:flex;flex-direction:column;gap:5px}
-.ratio-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
-.ratio-name{font-weight:600;color:var(--text)}
-.ratio-val{font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--text);font-weight:600}
-.ratio-pct{color:var(--muted-text);font-size:12px;margin-left:6px;font-weight:500}
-.ratio-track{height:7px;background:var(--surface-muted);border-radius:999px;overflow:hidden}
-.ratio-fill{height:100%;border-radius:999px;background:var(--accent-color)}
-.ratio-fill.inc{background:var(--chart-b)}
-.sub-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.sub-tag{font-size:11.5px;color:var(--muted-text);background:var(--surface-muted);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
-.stmt-mini-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
-.stmt-mini{background:var(--surface-muted);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.stmt-mini-k{font-size:11.5px;color:var(--muted-text);margin-bottom:4px}
-.stmt-mini-v{font-size:16px;font-weight:700;color:var(--text)}
-.stmt-mini-s{font-size:11.5px;color:var(--muted-text);margin-top:3px}
-.stmt-mini-s a{color:var(--accent-color);text-decoration:none;font-weight:600}
-"""
 
 
 def _ratio_rows_html(items, total, *, fill_class=""):
@@ -4184,11 +3342,9 @@ def _ratio_rows_html(items, total, *, fill_class=""):
             )
             sub_html = f'<div class="sub-tags">{tags}</div>'
         out.append(
-            f'<div class="ratio-item">'
-            f'<div class="ratio-top"><span class="ratio-name">{_escape(name)}</span>'
-            f'<span class="ratio-val">{_money(amt, 2)}<span class="ratio-pct">{pct:.1f}%</span></span></div>'
-            f'<div class="ratio-track"><div class="ratio-fill {fill_class}" style="width:{min(pct, 100):.1f}%"></div></div>'
-            f'{sub_html}</div>'
+            f'<div class="cat"><span class="n" title="{_escape(name)}">{_escape(name)}</span>'
+            f'<span class="trk"><i class="{fill_class}" style="width:{min(pct, 100):.1f}%"></i></span>'
+            f'<span class="a">{_money(amt, 2)}</span><span class="p">{pct:.1f}%</span></div>{sub_html}'
         )
     return '<div class="ratio-list">' + "".join(out) + "</div>"
 
@@ -4266,10 +3422,9 @@ def _render_period_statement_html(payload: dict, *, inline_thread: bool = False,
         (_ratio_rows_html(expense_items, total_expense) or _notice("本期暂无登记收支。")) + missing_note,
     )
 
-    filters = (("account", "账户", sorted({row["account"] for row in expenses})),) if expenses else ()
     expense_table = _block(
         "本期收支明细",
-        _expense_table_html(expenses, fields=("account",), filters=filters) if expenses else _notice("本期暂无登记收支。"),
+        _expense_table_html(expenses, period=True) if expenses else _notice("本期暂无登记收支。"),
     )
 
     main_href = _escape(report_prefix + quote(payload.get("homeName", "财务看板.html"), safe="/"))
@@ -4289,37 +3444,8 @@ def _render_period_statement_html(payload: dict, *, inline_thread: bool = False,
         f'</div>'
     )
 
-    parts = [invest_summary]
-    if trades_count:
-        t_headers = (("日期", "text"), ("账户", "text"), ("方向", "text"),
-                     ("标的", "text"), ("数量 × 均价", "number"), ("备注", "text"))
-        t_records = []
-        for row in payload["allTrades"]:
-            asset = f'{row["name"]} · {row["code"]}' if row["name"] != row["code"] else row["code"]
-            fill = f'{row["quantity"]} × {row["price"]} {row["currency"]}'
-            note = (row.get("note") or "").strip() or "—"
-            note_html = f'<span class="note-clip" title="{_escape(note)}">{_escape(note)}</span>'
-            cells = (
-                _plain_cells(row["date"], row["account"], row["side"], asset)
-                + [(_escape(fill), row["price"])]
-                + [(note_html, note)]
-            )
-            t_records.append((row, cells))
-        parts.append('<h3>本期证券成交</h3><div class="inv-table-clean">' + _record_table(t_headers, t_records) + '</div>')
-    if flows_count:
-        f_headers = (("日期", "text"), ("账户", "text"), ("类型", "text"), ("金额", "number"), ("说明", "text"))
-        f_records = []
-        for row in payload["allFlows"]:
-            note = " · ".join(filter(None, (row.get("asset"), row.get("note")))) or "—"
-            note_html = f'<span class="note-clip" title="{_escape(note)}">{_escape(note)}</span>'
-            cells = (
-                _plain_cells(row["date"], row["account"], row["type"])
-                + [(_escape(f'{row["amount"]} {row["currency"]}'), row["amount"])]
-                + [(note_html, note)]
-            )
-            f_records.append((row, cells))
-        parts.append('<h3>本期资金流水</h3><div class="inv-table-clean">' + _record_table(f_headers, f_records) + '</div>')
-    invest_block = _block("本期投资变动", "".join(parts))
+    activity = _full_ledgers_block(payload, report_prefix) if trades_count or flows_count else ""
+    invest_block = _block("本期投资变动", invest_summary + activity)
 
     p_start = period[2]
     period_events = [
@@ -4350,19 +3476,21 @@ def _render_period_statement_html(payload: dict, *, inline_thread: bool = False,
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{_escape(title)}</title>
+{THEME_INIT}
 <style>{DASHBOARD_CSS}{PERIOD_STMT_CSS}</style>
 </head>
-<body class="{body_class}">
+<body class="stage {body_class}">
 <main class="shell">
   <header class="masthead">
-    <div class="masthead-title"><h1>{_escape(title)}</h1><p class="masthead-sub">{_escape(dates)} · 人民币基准</p></div>
+    <div class="mh-row"><div class="mh-title"><h1>{_escape(title)}</h1><p class="mh-sub">{_escape(dates)} · 人民币基准</p></div>
+        <div class="mh-tools">{THEME_BUTTON}</div></div>
     <div class="toolbar"><a class="stmt-nav-btn" href="{main_href}">← 全景财务看板</a></div>
   </header>
   <section class="kpi-strip" id="kpi-strip" aria-label="本期核心汇总">{kpi_cards}</section>
-  <div class="split-two">{inc_panel}{exp_panel}</div>
+  <div class="statement"><div class="cols-2">{inc_panel}{exp_panel}</div>
   {expense_table}
   {invest_block}
-  {events_block}
+  {events_block}</div>
 </main>
 {DASHBOARD_SCRIPT}
 </body>
@@ -4412,20 +3540,22 @@ def _holdings_panel(payload, scopes, slug_map, caution):
     ov = payload["ownerViews"]
     stock_owners = [sc for sc, _, _, _ in scopes if sc != "all" and (ov[sc]["stocksCny"] or 0) > 0]
     owner = f' data-owner="{slug_map[stock_owners[0]]}"' if len(stock_owners) == 1 else ""
-    panel = _allocation(payload, scopes) if payload["householdAllocation"] or payload["markets"] else ""
+    panel = _allocation(payload, scopes) if payload["householdAllocation"] or payload["markets"] or payload["householdAccounts"] else ""
     if not payload["hasSecurities"]:
         panel += _empty_module("证券与基金持仓", "汇总股票/ETF、场外基金、银行理财与黄金积存，查看配置与盈亏。",
                                "帮我把券商或基金持仓截图导进 Open WealthOS")
+    securities = ""
     if payload["activeHoldings"] or payload["accountHoldings"] or payload["closedHoldings"]:
-        holdings = "".join(_holding_views(payload[key], scope) for key, scope in (
+        holdings = "".join(_holding_views(payload[key], scope, slug_map) for key, scope in (
             ("activeHoldings", "active"), ("accountHoldings", "account"), ("closedHoldings", "closed")
         ))
         snapshot_only = payload["accountHoldings"] and not k["activeCount"]
         active_label = "按成交" if snapshot_only else f'在持 ({k["activeCount"]})'
         controls = _seg(2, {"sc-active": active_label, "sc-closed": f'已清仓 ({k["closedCount"]})'})
         meta = "快照持仓" if snapshot_only else _money(k["holdingsCny"])
-        panel += f'<div{owner}>{_block("证券持仓", holdings, controls, meta=meta)}</div>'
-    panel += _funds_and_bonds_block(payload, scopes, slug_map)
+        securities = f'<div{owner}>{_block("证券持仓", holdings, controls, meta=meta)}</div>'
+    funds = _funds_and_bonds_block(payload, scopes, slug_map)
+    panel += f'<div class="cols-2">{securities}{funds}</div>' if securities and funds else securities + funds
     if payload["hasSecurities"] or payload["hasFlows"] or payload["closedHoldings"] or payload["fundAndBondItems"]:
         analytics = caution + _concentration_block(payload) + _performance_block(payload) + _attribution_and_benchmark_block(payload)
         panel += (f'<details class="ledger-expand"{owner}>'
@@ -4441,8 +3571,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     title = "家庭财务看板"
     dates = f'数据截至 {through}'
     footer = f'{dates} · Open WealthOS v{__version__}'
-    if payload.get("versionHint"):
-        footer += " · " + payload["versionHint"]
+    update_hint = _notice(payload["versionHint"]) if payload.get("versionHint") else ""
     scopes, slug_map = _owner_context(payload)
     owner_choices = tuple((radio_id, label) for _, label, radio_id, _ in scopes)
     all_groups = (*STATIC_GROUPS, ("owner", "成员视角", owner_choices))
@@ -4456,7 +3585,7 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
         f'aria-labelledby="label-{key}" {"checked" if key == defaults[group] else ""}>'
         for group, _, choices in all_groups for key, _ in choices
     ) + "".join(
-        f'<input type="radio" class="state-radio" name="kpi-detail" id="{key}" {"checked" if i == 0 else ""}>'
+        f'<input type="radio" class="state-radio" name="kpi-detail" aria-label="{("收起", "净资产", "在持投资", "投资损益", "当月结余")[i]}" id="{key}" {"checked" if i == 0 else ""}>'
         for i, key in enumerate(KPI_DRAWER_IDS)
     )
     tabs = _seg(1)
@@ -4468,10 +3597,11 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     policies_panel = (_policies_block(payload, report_prefix, slug_map) if payload["hasPolicies"] else
                       _empty_module("家庭保单", "按成员梳理全家保障，汇总年缴保费，查看续保到期提醒。",
                                     "帮我把家里现有的保单录进 Open WealthOS"))
-    statements = (_monthly_expenses_block(payload) + _expense_ledger_block(payload) if payload["hasExpenses"] else
+    archive_base = report_prefix if archive_prefix is None else archive_prefix
+    statements = (_monthly_expenses_block(payload, archive_base) + _expense_ledger_block(payload) if payload["hasExpenses"] else
                   _empty_module("日常收支记账", "查看本月收支结余、分类占比、月度趋势与现金安全垫。",
                                 "帮我记一笔日常收支，并更新家庭财务看板"))
-    statements += _period_archives_block(payload, report_prefix if archive_prefix is None else archive_prefix)
+    statements += _period_archives_block(payload, archive_base)
     flow_panel = (_full_ledgers_block(payload, report_prefix) if payload["hasFlows"] else
                   _empty_module("成交与资金流水", "导入结单或出入金记录，核算 XIRR 年化收益、对比宽基并核对资金。",
                                 "帮我导入券商成交或出入金流水，解锁收益与宽基对比"))
@@ -4485,34 +3615,35 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     issues = (payload.get("audit") or {}).get("异常项", {}).get("统一审计", [])
     degraded = any(r["code"] in {"A01", "A02", "A04", "A05"} for r in issues)
     caution = _notice("净值或收益归因未通过审计，XIRR 与收益归因待核验。") if degraded else ""
-    attention = _attention_banner(payload) if payload["householdAccounts"] or payload["signals"] or issues else ""
+    attention = _attention_banner(payload, caution)
     body_class = "inline-thread" if inline_thread else "standalone"
     return f'''<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{_escape(title)}</title>
-<style>{DASHBOARD_CSS}{weekly_chart.CSS}{state_css}{EXPENSE_CLEAN_CSS}{EMPTY_CSS if has_empty else ""}</style>
+{THEME_INIT}
+<style>{DASHBOARD_CSS}{weekly_chart.CSS}{state_css}{EMPTY_CSS if has_empty else ""}</style>
 </head>
-<body class="{body_class}">
+<body class="stage {body_class}">
 <div class="app-state">
   {state}
   <main class="shell">
     <header class="masthead">
-      <div class="masthead-title"><h1>{_escape(title)}</h1><p class="masthead-sub">{_escape(dates)} · 人民币基准</p></div>
+      <div class="mh-row"><div class="mh-title"><h1>{_escape(title)}</h1><p class="mh-sub">{_escape(dates)} · 人民币基准</p></div>
+        <div class="mh-tools">{THEME_BUTTON}</div></div>
       <div class="toolbar">{owner_toolbar}{_seg(0)}</div>
     </header>
     <section class="kpi-strip" id="kpi-strip" aria-label="核心数据">{_kpis(payload, scopes)}</section>
     {_kpi_drawers(payload, scopes)}
-    {_market_check(payload)}
-    {caution}{attention}
+    {attention}
     <nav aria-label="看板视图">{tabs}</nav>
     <section class="panel panel-1">{_holdings_panel(payload, scopes, slug_map, caution)}</section>
     <section class="panel panel-2">{statements}</section>
     <section class="panel panel-3">{policies_panel}</section>
     <section class="panel panel-4">{flow_panel}</section>
     <section class="panel panel-5">{household}{gaps}</section>
-    <footer class="dashboard-footer">{_escape(footer)}</footer>
+    {update_hint}<footer class="dashboard-footer">{_escape(footer)}</footer>
   </main>
 </div>
 {VIEW_SCRIPT}{DASHBOARD_SCRIPT}{COPY_SCRIPT if has_empty else ""}

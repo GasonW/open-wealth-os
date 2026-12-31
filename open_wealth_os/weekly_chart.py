@@ -12,15 +12,15 @@ CSS = """
   font-variant-numeric: tabular-nums;
 }
 .wk-card { max-width: 660px; margin: 0 auto; }
-.wk-history > summary { cursor: pointer; color: var(--accent-color); font-size: 13px; padding: 6px 0 9px; }
-.wk-history > p { font-size: 12px; line-height: 1.6; color: var(--muted-text); margin: 0 0 10px; }
+.wk-history > summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 6px 0 9px; }
+.wk-history > p { font-size: 12px; line-height: 1.6; color: var(--text-2); margin: 0 0 10px; }
 .wk-history > p.wk-warning { color: var(--warn); }
 .wk-title, .wk-price, .wk-line, .wk-tools, .wk-legend, .wk-shortcuts {
   display: flex; align-items: center; justify-content: space-between; gap: 4px 8px;
 }
 .wk-title { font-size: 13px; margin-bottom: 8px; }
 .wk-title small, .wk-caption, .wk-price span, .wk-legend, .wk-info, .wk-shortcuts {
-  font-size: 12px; color: var(--muted-text);
+  font-size: 12px; color: var(--text-2);
 }
 .wk-card label {
   cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
@@ -30,16 +30,16 @@ CSS = """
 .wk-compare:checked ~ .wk-window .wk-legend .wk-multi { display: contents; }
 .wk-tools { justify-content: start; flex-wrap: wrap; gap: 4px; }
 .wk-tab, .wk-toggle, .wk-shortcuts label {
-  padding: 8px 10px; border-radius: 9px; font-size: 12px; color: var(--muted-text);
+  padding: 8px 10px; border-radius: 9px; font-size: 12px; color: var(--text-2);
   line-height: 1.5; white-space: nowrap;
 }
-.wk-tab { background: var(--surface-muted); }
+.wk-tab { background: var(--surface-2); }
 .wk-toggle { order: 1; margin-left: auto; padding-inline: 5px; }
 .wk-toggle::before { content: '＋'; }
 .wk-compare:checked + .wk-toggle::before { content: '✓ '; }
-.wk-tools > input:checked + label { background: var(--accent-soft); color: var(--accent-color); font-weight: 600; }
+.wk-tools > input:checked + label { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .wk-tools > input:focus-visible + label, .wk-pick:focus-visible + label {
-  outline: 2px solid var(--accent-color); outline-offset: -2px;
+  outline: 2px solid var(--accent); outline-offset: -2px;
 }
 .wk-range:checked + label + .wk-window {
   display: grid; grid-template-columns: minmax(0, 1fr); order: 2; width: 100%;
@@ -60,14 +60,14 @@ CSS = """
 .wk-guide { pointer-events: none; z-index: 2; }
 .wk-guide::before {
   content: ''; position: absolute; top: 8%; bottom: 18%; left: var(--x);
-  border-left: 1px dashed var(--muted-text); opacity: .65;
+  border-left: 1px dashed var(--text-2); opacity: .65;
 }
 .wk-guide i {
   position: absolute; left: var(--x); transform: translate(-50%,-50%);
   width: 10px; height: 10px; background: currentColor; border: 2px solid var(--surface);
   border-radius: 50%; box-shadow: 0 0 0 2px currentColor;
 }
-.wk-info { grid-area: 4 / 1; background: var(--surface-muted); border-radius: 10px; padding: 10px 12px; }
+.wk-info { grid-area: 4 / 1; border-block: 1px solid var(--line); padding: 10px 0; }
 .wk-line { align-items: baseline; margin: 3px 0; }
 .wk-line span { min-width: 0; overflow-wrap: anywhere; }
 .wk-info small { display: block; font-size: 11px; }
@@ -79,18 +79,18 @@ CSS = """
 .wk-gap-tag {
   display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px; margin-left: 6px;
   background: var(--warn-soft, rgba(217, 119, 6, 0.13)); color: var(--warn);
-  border: 1px solid rgba(217, 119, 6, 0.30); font-weight: 600; vertical-align: 1px;
+  border: 1px solid var(--line-2); font-weight: 600; vertical-align: 1px;
 }
-.wk-line-legend { display: inline-flex; gap: 10px; font-size: 11px; color: var(--muted-text); align-items: center; }
-.wk-line-legend i { display: inline-block; width: 13px; border-top: 2px solid var(--accent-color); vertical-align: middle; margin-right: 4px; }
+.wk-line-legend { display: inline-flex; gap: 10px; font-size: 11px; color: var(--text-2); align-items: center; }
+.wk-line-legend i { display: inline-block; width: 13px; border-top: 2px solid var(--accent); vertical-align: middle; margin-right: 4px; }
 .wk-line-legend i.is-dash { border-top-style: dashed; opacity: .75; }
-.wk-info summary { cursor: pointer; padding: 5px 0; color: var(--accent-color); }
+.wk-info summary { cursor: pointer; padding: 5px 0; color: var(--accent); }
 .wk-rule { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 7px; }
 .wk-caption { grid-area: 3 / 1; font-size: 11px; padding: 2px 0 8px; text-align: center; }
 .wk-shortcuts { grid-area: 5 / 1; justify-content: start; flex-wrap: wrap; margin-top: 6px; }
-.wk-shortcuts label { color: var(--accent-color); background: var(--accent-soft); padding: 6px 8px; }
+.wk-shortcuts label { color: var(--accent); background: var(--accent-soft); padding: 6px 8px; }
 .weekly-trends .ledger-expand { margin-top: 6px; border: none; background: transparent; padding: 0 4px; }
-.weekly-trends .ledger-expand summary { padding: 5px 0; font-size: 12px; color: var(--muted-text); }
+.weekly-trends .ledger-expand summary { padding: 5px 0; font-size: 12px; color: var(--text-2); }
 @media (max-width: 520px) {
   .wk-plot .svg-txt { font-size: 15px; }
 }
@@ -169,7 +169,7 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid, provisional=None):
         ticks = [v for v in ticks if abs(y(v) - y(0)) > 14] + [0]
     for value in ticks:
         zero = drawer == 3 and value == 0
-        stroke = 'stroke="var(--muted-text)" stroke-dasharray="4 4"' if zero else 'stroke="var(--line)"'
+        stroke = 'stroke="var(--text-2)" stroke-dasharray="4 4"' if zero else 'stroke="var(--chart-grid)"'
         parts.append(f'<path d="M{LEFT} {y(value):.2f}H{RIGHT}" {stroke}/>'
                      f'<text x="554" y="{y(value)+4:.2f}" class="svg-txt" text-anchor="end">{_axis(value, span)}</text>')
 
@@ -184,7 +184,7 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid, provisional=None):
         if not j:
             grad = f'{uid}-{mode}'
             parts.append(f'<defs><linearGradient id="{grad}" x2="0" y2="1">'
-                         f'<stop stop-color="{color}" stop-opacity=".16"/>'
+                         f'<stop stop-color="var(--chart-area)"/>'
                          f'<stop offset="1" stop-color="{color}" stop-opacity=".01"/></linearGradient></defs>')
             run = []
             for i, cy in enumerate(ys):
@@ -237,7 +237,7 @@ def _layer(pts, xs, series, cuts, *, drawer, mode, uid, provisional=None):
             anomaly = drawer == 1 and pts[i].get("anomaly") and (mode == "solo" or key == "financialCny")
             is_cut = bool(i and cuts[i])
             if anomaly:
-                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="7.5" fill="none" stroke="#ef4444" stroke-width="1.5"/>')
+                parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="7.5" fill="none" class="wk-anomaly" stroke="#ef4444" stroke-width="1.5"/>')
             if is_cut and not j:
                 parts.append(f'<circle cx="{x:.2f}" cy="{cy:.2f}" r="4.2" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>')
             elif prov[i] and not j:

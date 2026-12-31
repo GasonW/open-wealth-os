@@ -165,6 +165,76 @@ class FamilyHome(Sandbox):
             self.assertIn(label, self.panel(html, index))
         self.assertIn("家庭资产周度曲线", html)
 
+    def test_nocturne_and_daylight_are_shared_by_months_and_home(self):
+        self.fin("init", self.root, "--demo")
+        pages = [self.path, *list((self.root / home.MONTHS).glob("*.html"))]
+        self.assertGreater(len(pages), 1)
+        for page in pages:
+            markup = page.read_text()
+            with self.subTest(page=page.name):
+                for fragment in ('--text-3:#5F6B7C', '--text-3:#8290A3', '--a-stock:#1F3B63',
+                                 '--a-cash:#5DB3A6', '--a-bond:#A394D1', '--a-gold:#B5842A',
+                                 'prefers-color-scheme:dark', ':root[data-theme="dark"]', 'prefers-reduced-motion',
+                                 'localStorage.getItem(\'owos-theme\')', "localStorage.setItem('owos-theme'",
+                                 "addEventListener('dblclick'", "localStorage.removeItem('owos-theme')",
+                                 'container:shell / inline-size', 'max-width:1180px'):
+                    self.assertIn(fragment, markup)
+                self.assertEqual(markup.count('id="theme-btn"'), 1)
+                self.assertNotIn('frame-btn', markup)
+                self.assertNotIn('<script src=', markup)
+        before = {page: page.read_bytes() for page in pages}
+        self.fin("build")
+        for page in pages:
+            self.assertTrue(before[page] == page.read_bytes(), page.name)
+
+    def test_dense_views_and_waffle_markup(self):
+        self.fin("init", self.root, "--demo")
+        markup = self.path.read_text()
+        for index in range(1, 6):
+            panel = self.panel(markup, index)
+            self.assertIn('<details class="dx"', panel)
+            self.assertEqual(panel.count('class="drow"'), panel.count('<dl class="dkv">'))
+        matrices = self.panel(markup, 1).split('<div class="waffle"')[1:]
+        self.assertTrue(matrices)
+        for matrix in matrices:
+            self.assertEqual(matrix.split('</div>', 1)[0].count('<i style='), 100)
+        ledger = self.panel(markup, 4)
+        for fragment in ('class="filter-bar"', 'class="grp sticky"', 'data-filter="account"',
+                         'data-filter="month"', 'data-filter="text"', 'data-kind="trade"', 'data-kind="flow"',
+                         'data-sort-cny=', 'data-sort-orig=', 'data-ledger-row', '委托号', '成交额'):
+            self.assertIn(fragment, ledger)
+        for fragment in ('class="bs-eq"', 'class="hatch"', '原始快照明细'):
+            self.assertIn(fragment, self.panel(markup, 5))
+        self.assertNotIn("history.replaceState", markup)
+        self.assertIn("location.hash =", markup)
+
+    def test_allocation_rounding_and_fallback(self):
+        from open_wealth_os.dashboard_html import _allocation, _hundred_cells
+
+        self.assertEqual(_hundred_cells([1, 1, 1]), [34, 33, 33])
+        self.assertEqual(_hundred_cells([0, 99999, .01, .01]), [0, 98, 1, 1])
+        self.assertEqual(_hundred_cells([22, 19, 59]), [22, 19, 59])
+        self.assertEqual(_hundred_cells([0, 0]), [])
+        self.assertEqual(_hundred_cells([100, -1]), [])
+        payload = dict(asOf="2026-12-20", markets=[], allocByOwner={"all": {"items": []}},
+                       householdAccounts=[dict(account="零余额", basis="已核验", amount_cny=0)])
+        view = _allocation(payload, [("all", "全家庭", "own-all", "all")])
+        self.assertNotIn('class="waffle"', view)
+        self.assertIn("账户净值汇总", view)
+        self.assertIn("零余额", view)
+        self.assertIn("¥0.00", view)
+
+    def test_price_sparkline_is_not_invented(self):
+        from open_wealth_os.dashboard_html import _sparkline
+
+        for series in ([], [9], [9, None, 8], [10, float("nan")]):
+            self.assertEqual(_sparkline(series), "")
+        for series, color in (([3, 4], "up"), ([3, 2], "down"), ([3, 3], "chart-line")):
+            svg = _sparkline(series)
+            self.assertIn('width="44" height="16"', svg)
+            self.assertIn(f'stroke="var(--{color})"', svg)
+            self.assertIn('<polyline', svg)
+
     def test_identical_build_bytes_across_minutes(self):
         self.fin("init", self.root, "--demo")
         def build_at(minute):
