@@ -184,7 +184,7 @@ class FamilyHome(Sandbox):
                                  'prefers-color-scheme:dark', ':root[data-theme="dark"]', 'prefers-reduced-motion',
                                  'localStorage.getItem(\'owos-theme\')', "localStorage.setItem('owos-theme'",
                                  "addEventListener('dblclick'", "localStorage.removeItem('owos-theme')",
-                                 'container:shell / inline-size', 'max-width:1180px'):
+                                 'container:shell / inline-size', 'max-width:860px'):
                     self.assertIn(fragment, markup)
                 self.assertEqual(markup.count('id="theme-btn"'), 1)
                 self.assertNotIn('frame-btn', markup)

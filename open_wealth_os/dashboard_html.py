@@ -1690,7 +1690,7 @@ def _market_strip(markets):
         return ""
     bars, legend = [], []
     for r in markets:
-        idx = {"A股": 1, "美股": 2, "港股": 3}.get(r["market"], 4)
+        idx = {"A股": 1, "CN": 1, "美股": 2, "US": 2, "港股": 3, "HK": 3}.get(r["market"], 4)
         color = f"background:var(--mk-{idx})"
         amount = _money(r["valueCny"], 2)
         bars.append(f'<i style="flex:{r["valueCny"]};{color}"></i>')
