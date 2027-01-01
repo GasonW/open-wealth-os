@@ -54,7 +54,7 @@ class FamilyHome(Sandbox):
         return html.split(f'<section class="panel panel-{index}">', 1)[1].split("</section>", 1)[0]
 
     def assert_classic_home(self, html):
-        expected = ("持仓", "收支", "保险", "流水", "资产负债")
+        expected = ("投资", "收支", "保险", "资产负债")
         self.assertEqual(home.TABS, expected)
         self.assertRegex(html, r'name="view" id="tab-1" [^>]*checked')
         nav = html.split('<nav aria-label="看板视图">')[1].split("</nav>")[0]
@@ -74,13 +74,17 @@ class FamilyHome(Sandbox):
         html = self.path.read_text()
         self.assert_classic_home(html)
         self.assertEqual(html.count('class="kpi-val pending">待点亮'), 4)
-        for index, label in enumerate(("股票/ETF", "现金安全垫", "年缴保费", "出入金"), 1):
+        inv = self.panel(html, 1)
+        self.assertIn("股票/ETF", inv)
+        self.assertIn("出入金", inv)
+        self.assertEqual(inv.count("data-copy="), 2)
+        for index, label in ((2, "现金安全垫"), (3, "年缴保费")):
             panel = self.panel(html, index)
             self.assertIn(label, panel)
             self.assertIn("待点亮", panel)
             self.assertEqual(panel.count("data-copy="), 1)
             self.assertIn("复制给 Agent", panel)
-        balance = self.panel(html, 5)
+        balance = self.panel(html, 4)
         self.assertLess(balance.index("家庭资产负债表"), balance.index("可继续完善的家庭资产版图"))
         self.assertEqual(balance.count("data-copy="), 4)
         for label in ("现金/银行卡", "住房公积金", "房产与房贷", "证券/基金投资", "复制指令"):
@@ -89,12 +93,13 @@ class FamilyHome(Sandbox):
         for label in ("已复制", "navigator.clipboard.writeText", "<noscript>", "hashchange", "DOMContentLoaded",
                       "decodeURIComponent", "reports/dashboard.html", "1600"):
             self.assertIn(label, html)
-        for index, keys in enumerate((("持仓", "总览", "holdings", "overview"), ("收支", "cashflow"),
-                                      ("保险", "保障", "insurance"), ("流水", "ledger"),
-                                      ("资产负债", "balance", "assets")), 1):
+        for index, keys in ((1, ("投资", "持仓", "总览", "holdings", "overview", "流水", "ledger")),
+                            (2, ("收支", "cashflow")),
+                            (3, ("保险", "保障", "insurance")),
+                            (4, ("资产负债", "balance", "assets"))):
             for key in keys:
                 self.assertIn(f"['{key}','tab-{index}']", html)
-        self.assertEqual(self.fin("open", "--no-browser")["打开链接"], self.path.as_uri() + "#持仓")
+        self.assertEqual(self.fin("open", "--no-browser")["打开链接"], self.path.as_uri() + "#投资")
         for label in home.TABS:
             self.assertEqual(self.fin("open", "--no-browser", "--tab", label)["打开链接"], self.path.as_uri() + "#" + label)
         month = next((self.root / home.MONTHS).glob("*_月度看板.html"))
@@ -121,15 +126,16 @@ class FamilyHome(Sandbox):
                  "--quantity", "100", "--code", "699998", "--market", "A股")
         html = self.path.read_text()
         self.assert_classic_home(html)
-        holdings = self.panel(html, 1)
-        self.assertIn("699998", holdings)
+        holdings_main = self.panel(html, 1).split('<div class="invscope invscope-ledger">', 1)[0]
+        self.assertIn("699998", holdings_main)
         self.assertNotIn("在持股票 0 只", html)
-        self.assertNotIn("data-copy", holdings)
-        self.assertNotIn("待点亮", holdings)
+        self.assertNotIn("data-copy", holdings_main)
+        self.assertNotIn("待点亮", holdings_main)
         self.assertRegex(html, r'name="scope" id="sc-account" [^>]*checked')
-        for index in (2, 3, 4):
+        for index in (2, 3):
             self.assertIn("待点亮", self.panel(html, index))
-        balance = self.panel(html, 5).split("可继续完善的家庭资产版图")[1]
+        self.assertIn("待点亮", self.panel(html, 1).split('<div class="invscope invscope-ledger">', 1)[1])
+        balance = self.panel(html, 4).split("可继续完善的家庭资产版图")[1]
         self.assertEqual(balance.count("data-copy="), 2)
         self.assertIn("住房公积金", balance)
         self.assertIn("房产与房贷", balance)
@@ -143,12 +149,13 @@ class FamilyHome(Sandbox):
         self.fin("snapshot", "add", "--account", "fund", "--type", "liability", "--amount", "80", "--note", "公积金房贷")
         self.fin("snapshot", "add", "--account", "fund", "--type", "mmf", "--amount", "20", "--status", "verified_screenshot")
         html = self.path.read_text()
-        self.assertNotIn("data-copy", self.panel(html, 1))
-        self.assertIn("基金理财明细", self.panel(html, 1))
-        balance = self.panel(html, 5).split("可继续完善的家庭资产版图")[1]
+        inv_main, inv_ledger = self.panel(html, 1).split('<div class="invscope invscope-ledger">', 1)
+        self.assertNotIn("data-copy", inv_main)
+        self.assertIn("基金理财明细", inv_main)
+        self.assertIn("data-copy", inv_ledger)
+        balance = self.panel(html, 4).split("可继续完善的家庭资产版图")[1]
         self.assertEqual(balance.count("data-copy="), 1)
         self.assertIn("现金/银行卡", balance)
-        self.assertIn("data-copy", self.panel(html, 4))
 
     def test_complete_home_has_no_onboarding_markup_or_script(self):
         self.fin("init", self.root, "--demo")
@@ -161,7 +168,7 @@ class FamilyHome(Sandbox):
         self.assert_classic_home(html)
         for label in ("待点亮", "data-copy", "可继续完善的家庭资产版图", "复制给 Agent", "复制指令", "module-empty"):
             self.assertNotIn(label, html)
-        for index, label in enumerate(("演示样本甲", "演示午餐", "演示保障", "证券流水台账", "家庭资产负债表"), 1):
+        for index, label in ((1, "演示样本甲"), (1, "证券流水台账"), (2, "演示午餐"), (3, "演示保障"), (4, "家庭资产负债表")):
             self.assertIn(label, self.panel(html, index))
         self.assertIn("家庭资产周度曲线", html)
 
@@ -172,8 +179,8 @@ class FamilyHome(Sandbox):
         for page in pages:
             markup = page.read_text()
             with self.subTest(page=page.name):
-                for fragment in ('--text-3:#5F6B7C', '--text-3:#8290A3', '--a-stock:#224670',
-                                 '--a-cash:#CBD5E1', '--a-bond:#6C8E82', '--a-gold:#BC8E3F', '--a-sector:#A8624F',
+                for fragment in ('--text-3:#5D6B7E', '--text-3:#8796A8', '--a-stock:#224670',
+                                 '--a-cash:#C7D2DF', '--a-bond:#6D978A', '--a-gold:#B88835', '--a-sector:#A8624F',
                                  'prefers-color-scheme:dark', ':root[data-theme="dark"]', 'prefers-reduced-motion',
                                  'localStorage.getItem(\'owos-theme\')', "localStorage.setItem('owos-theme'",
                                  "addEventListener('dblclick'", "localStorage.removeItem('owos-theme')",
@@ -190,21 +197,22 @@ class FamilyHome(Sandbox):
     def test_dense_views_and_waffle_markup(self):
         self.fin("init", self.root, "--demo")
         markup = self.path.read_text()
-        for index in range(1, 6):
+        for index in range(1, 5):
             panel = self.panel(markup, index)
             self.assertIn('<details class="dx"', panel)
             self.assertEqual(panel.count('class="drow"'), panel.count('<dl class="dkv">'))
-        matrices = self.panel(markup, 1).split('<div class="waffle"')[1:]
+        inv_panel = self.panel(markup, 1)
+        self.assertIn('class="htable"', inv_panel)
+        matrices = inv_panel.split('<div class="waffle"')[1:]
         self.assertTrue(matrices)
         for matrix in matrices:
             self.assertEqual(matrix.split('</div>', 1)[0].count('<i style='), 100)
-        ledger = self.panel(markup, 4)
         for fragment in ('class="filter-bar"', 'class="grp sticky"', 'data-filter="account"',
                          'data-filter="month"', 'data-filter="text"', 'data-kind="trade"', 'data-kind="flow"',
                          'data-sort-cny=', 'data-sort-orig=', 'data-ledger-row', '委托号', '成交额'):
-            self.assertIn(fragment, ledger)
+            self.assertIn(fragment, inv_panel)
         for fragment in ('class="bs-eq"', 'class="hatch"', '原始快照明细'):
-            self.assertIn(fragment, self.panel(markup, 5))
+            self.assertIn(fragment, self.panel(markup, 4))
         self.assertNotIn("history.replaceState", markup)
         self.assertIn("location.hash =", markup)
 
@@ -283,7 +291,7 @@ class FamilyHome(Sandbox):
         self.fin("init", self.root, "--demo")
         self.latest(self.fin("snapshot", "add", "--account", "rain", "--type", "cash",
                              "--note", "住房公积金", "--amount", "4321"))
-        self.assertNotIn("<span>住房公积金<small>", self.panel(self.path.read_text(), 5))
+        self.assertNotIn("<span>住房公积金<small>", self.panel(self.path.read_text(), 4))
         self.latest(self.fin("policy", "upsert", "--member", "self", "--category", "医疗险", "--product", "合成医疗"))
         self.assertIn("合成医疗", self.path.read_text())
         trade = ("trade", "add", "--date", "today", "--account", "star", "--market", "A股",

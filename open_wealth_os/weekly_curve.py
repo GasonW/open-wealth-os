@@ -5,8 +5,9 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from .accounts import fund_accounts, included
+from .accounts import brokerage_accounts, fund_accounts, included
 from .i18n import account_label, asset_display
+from .reconcile_audit import CAPITAL_TYPES, PAIRED, transfer_audit
 from .wealth import products
 from .opening import epoch, opening_nav
 from .storage import decimal
@@ -250,6 +251,117 @@ def _explain(store, previous, current, *, show_prices=False):
                 holdingsOnly=any(r["basis"] == "账本持仓" for r in rows))
 
 
+def _weekly_cash_other_breakdown(
+    store,
+    prev_day: date,
+    pt_day: date,
+    flows: list[dict],
+    fund_flows: list[dict],
+    market,
+    prev_accounts: list[dict],
+    cur_accounts: list[dict],
+    cur_insight: dict,
+    paired_ids: set[str],
+) -> dict:
+    """Decompose weekly non-PnL, non-property, non-debt net-worth residual into concrete drivers."""
+    prev_s, pt_s = prev_day.isoformat(), pt_day.isoformat()
+    brokers = brokerage_accounts(store)
+    funds = fund_accounts(store)
+
+    # 1. External / cross-account capital flows recorded on investment accounts during (prev_day, pt_day]
+    flow_items = []
+    ext_flows_cny = ZERO
+    for r in flows:
+        if not (prev_s < r["date"] <= pt_s):
+            continue
+        if r["type"] not in CAPITAL_TYPES or r["id"] in paired_ids:
+            continue
+        if not included(store, r["account_id"]):
+            continue
+        fx = market.fx(r["currency"], pt_s) or market.fx(r["currency"], r["date"])
+        if fx is None:
+            continue
+        amt_cny = decimal(r["amount"]) * fx
+        if amt_cny == ZERO:
+            continue
+        ext_flows_cny += amt_cny
+        direction = "汇入" if amt_cny > ZERO else "转出"
+        flow_items.append(dict(
+            label=f'{account_label(r["account_id"], store)}{direction}',
+            amountCny=_q2(amt_cny),
+        ))
+    for r in fund_flows:
+        if not (prev_s < r["date"] <= pt_s):
+            continue
+        if not included(store, r["account_id"]):
+            continue
+        amt_cny = decimal(r["amount_cny"])
+        if amt_cny == ZERO:
+            continue
+        ext_flows_cny += amt_cny
+        direction = "申购" if amt_cny > ZERO else "赎回"
+        flow_items.append(dict(
+            label=f'{account_label(r["account_id"], store)}{direction}',
+            amountCny=_q2(amt_cny),
+        ))
+
+    # Merge same-label flow items for compact display
+    merged_flows = defaultdict(Decimal)
+    for item in flow_items:
+        merged_flows[item["label"]] += decimal(item["amountCny"])
+    flow_drivers = [
+        dict(label=lbl, amountCny=_q2(val))
+        for lbl, val in sorted(merged_flows.items(), key=lambda kv: -abs(kv[1]))
+        if abs(val) >= Decimal("1")
+    ]
+
+    # 2. Pure bank/wallet/provident cash balance changes (excluding newly added/removed accounts & fund/product PnL)
+    prev_map, _ = _account_parts(prev_accounts)
+    cur_map, _ = _account_parts(cur_accounts)
+    product_pnl_by_acct = defaultdict(Decimal)
+    for f in cur_insight.get("funds", ()):
+        if f.get("pnlDelta"):
+            product_pnl_by_acct[f["name"].split(" · ")[0]] += decimal(f["pnlDelta"])
+
+    bank_delta_cny = ZERO
+    bank_drivers = []
+    timing_offset_cny = ZERO
+    timing_drivers = []
+    for key in sorted(prev_map.keys() & cur_map.keys()):
+        acct_id, kind = key
+        if kind != "金融账户" or acct_id in brokers or acct_id in funds:
+            continue
+        acct_name = account_label(acct_id, store)
+        raw_delta = cur_map[key] - prev_map[key]
+        # Wealth/gold product PnL already counted inside wowPnl for this bank account
+        acct_prod_pnl = sum(
+            (decimal(f["pnlDelta"]) for f in cur_insight.get("funds", ())
+             if f.get("pnlDelta") and f["name"].startswith(acct_name)),
+            ZERO,
+        )
+        if raw_delta == ZERO and abs(acct_prod_pnl) >= Decimal("1"):
+            # Account total snapshot stayed flat while underlying product quotes moved:
+            # this creates an exact timing offset between wowNw and wowPnl.
+            timing_offset_cny -= acct_prod_pnl
+            timing_drivers.append(dict(label=acct_name, amountCny=_q2(-acct_prod_pnl)))
+        else:
+            net_cash_delta = raw_delta - acct_prod_pnl
+            if abs(net_cash_delta) >= Decimal("1"):
+                bank_delta_cny += net_cash_delta
+                bank_drivers.append(dict(label=acct_name, amountCny=_q2(net_cash_delta)))
+    bank_drivers.sort(key=lambda d: -abs(d["amountCny"]))
+    timing_drivers.sort(key=lambda d: -abs(d["amountCny"]))
+
+    return dict(
+        externalFlowsCny=_q2(ext_flows_cny),
+        externalFlowDrivers=flow_drivers[:4],
+        bankCashDeltaCny=_q2(bank_delta_cny),
+        bankCashDrivers=bank_drivers[:3],
+        snapshotTimingOffsetCny=_q2(timing_offset_cny),
+        snapshotTimingDrivers=timing_drivers[:3],
+    )
+
+
 def weekly_stock_series(store, through, *, trades=None, actions=None, flows=None, market=None):
     """Replay the equity ledger independently of later household snapshots."""
     from .market import MarketData
@@ -415,6 +527,10 @@ def weekly_household_series(
     prev_point = None
     prev_inputs = None
     prev_keys: set[tuple[str, str]] | None = None
+    paired_ids: set[str] = set()
+    if explain:
+        transfers, _, _ = transfer_audit(flows, market, day_str)
+        paired_ids = {leg["id"] for group in transfers if group["status"] in PAIRED for leg in group["legs"]}
 
     for week_label, pt_day in endpoints:
         pt_str = pt_day.isoformat()
@@ -518,7 +634,13 @@ def weekly_household_series(
             point["pendingGaps"] = pt_gaps
         if explain:
             inputs = (pt_day, hh["accounts"], equity, funds)
-            point["insight"] = _explain(store, prev_inputs, inputs)
+            ins = _explain(store, prev_inputs, inputs)
+            if prev_inputs is not None:
+                ins["cashOther"] = _weekly_cash_other_breakdown(
+                    store, prev_inputs[0], pt_day, flows, fund_flows, market,
+                    prev_inputs[1], hh["accounts"], ins, paired_ids,
+                )
+            point["insight"] = ins
             prev_inputs = inputs
         points.append(point)
         prev_point = point

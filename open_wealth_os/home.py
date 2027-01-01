@@ -11,7 +11,7 @@ from .storage import FinanceError, atomic_write
 
 NAME = "家庭财务看板.html"
 MONTHS = "月度看板"
-TABS = ("持仓", "收支", "保险", "流水", "资产负债")
+TABS = ("投资", "收支", "保险", "资产负债")
 
 
 def compatibility_link(store):

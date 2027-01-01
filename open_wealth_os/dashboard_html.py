@@ -800,9 +800,10 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 
 STATIC_GROUPS = (
     ("ccy", "计价币种", (("ccy-cny", "人民币 CNY"), ("ccy-orig", "原币种"))),
-    ("view", "看板视图", (("tab-1", "持仓"), ("tab-2", "收支"), ("tab-3", "保险"), ("tab-4", "流水"), ("tab-5", "资产负债"))),
+    ("view", "看板视图", (("tab-1", "投资"), ("tab-2", "收支"), ("tab-3", "保险"), ("tab-4", "资产负债"))),
     ("scope", "持仓范围", (("sc-active", "在持"), ("sc-account", "分账户"), ("sc-closed", "已清仓"))),
     ("fbscope", "基金范围", (("fb-active", "在持"), ("fb-account", "分账户"), ("fb-closed", "已清仓"))),
+    ("inv", "投资子视图", (("inv-main", "持仓与分析"), ("inv-ledger", "流水与分红"), ("inv-plans", "决策与专题"))),
 )
 KPI_DRAWER_IDS = ("kpi-d0", "kpi-d1", "kpi-d2", "kpi-d3", "kpi-d4")
 
@@ -818,17 +819,23 @@ if (location.pathname.endsWith('/reports/dashboard.html')) {
   }
 }
 const views = new Map([
-  ['持仓','tab-1'], ['holdings','tab-1'], ['总览','tab-1'], ['overview','tab-1'],
+  ['投资','tab-1'], ['持仓','tab-1'], ['holdings','tab-1'], ['总览','tab-1'], ['overview','tab-1'],
+  ['流水','tab-1'], ['ledger','tab-1'], ['决策','tab-1'], ['plans','tab-1'],
   ['收支','tab-2'], ['cashflow','tab-2'],
   ['保险','tab-3'], ['insurance','tab-3'], ['保障','tab-3'],
-  ['流水','tab-4'], ['ledger','tab-4'],
-  ['资产负债','tab-5'], ['balance','tab-5'], ['assets','tab-5']
+  ['资产负债','tab-4'], ['balance','tab-4'], ['assets','tab-4']
+]);
+const invSub = new Map([
+  ['流水','inv-ledger'], ['ledger','inv-ledger'],
+  ['决策','inv-plans'], ['plans','inv-plans']
 ]);
 function selectView() {
   let key;
   try { key = decodeURIComponent(location.hash.slice(1)).toLowerCase(); } catch { return; }
-  const radio = document.getElementById(views.get(key || '持仓'));
+  const radio = document.getElementById(views.get(key || '投资'));
   if (radio) radio.checked = true;
+  const sub = document.getElementById(invSub.get(key));
+  if (sub) sub.checked = true;
 }
 document.addEventListener('DOMContentLoaded', selectView);
 window.addEventListener('hashchange', selectView);
@@ -937,6 +944,82 @@ for (const lbl of document.querySelectorAll('label.kpi-clickable')) {
       const closeRadio = document.getElementById('kpi-d0');
       if (closeRadio) closeRadio.checked = true;
     }
+  });
+}
+for (const table of document.querySelectorAll('.htable')) {
+  const tbody = table.querySelector('tbody');
+  if (!tbody) continue;
+  tbody.addEventListener('click', event => {
+    const row = event.target.closest('tr.ht-main');
+    if (!row || event.target.closest('a,button')) return;
+    const detail = row.nextElementSibling;
+    if (detail && detail.classList.contains('ht-detail')) {
+      const opening = detail.hidden;
+      detail.hidden = !opening;
+      row.classList.toggle('is-open', opening);
+      row.setAttribute('aria-expanded', String(opening));
+    }
+  });
+  let sortCol = '', sortAsc = false;
+  const sortButtons = table.querySelectorAll('th button[data-ht-sort]');
+  function runSort(colIdx, asc) {
+    sortCol = colIdx;
+    sortAsc = asc;
+    const btn = table.querySelector(`th button[data-ht-sort="${colIdx}"]`);
+    const numeric = btn?.dataset.htType === 'number';
+    const key = document.getElementById('ccy-orig')?.checked ? 'sortOrig' : 'sortCny';
+    const pairs = [];
+    const rows = Array.from(tbody.children);
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].classList.contains('ht-main')) {
+        const next = rows[i + 1]?.classList.contains('ht-detail') ? rows[i + 1] : null;
+        const val = rows[i].children[Number(colIdx)]?.dataset[key] ?? '';
+        pairs.push([rows[i], next, val]);
+      }
+    }
+    pairs.sort(([, , a], [, , b]) => {
+      if (!a || !b) return Number(!a) - Number(!b);
+      const cmp = numeric ? Number(a) - Number(b) : a.localeCompare(b, 'zh-CN');
+      return asc ? cmp : -cmp;
+    });
+    for (const [m, d] of pairs) {
+      m.classList.remove('ht-clipped');
+      tbody.append(m);
+      if (d) tbody.append(d);
+    }
+    const moreBtn = table.closest('.ht-wrap')?.querySelector('[data-ht-more]');
+    if (moreBtn) moreBtn.hidden = true;
+    for (const b of sortButtons) {
+      const active = b.dataset.htSort === colIdx;
+      b.parentElement.setAttribute('aria-sort', active ? (asc ? 'ascending' : 'descending') : 'none');
+    }
+  }
+  for (const btn of sortButtons) {
+    btn.addEventListener('click', () => runSort(btn.dataset.htSort, btn.dataset.htSort === sortCol && !sortAsc));
+  }
+  document.querySelectorAll('input[name="ccy"]').forEach(radio => radio.addEventListener('change', () => {
+    if (sortCol) runSort(sortCol, sortAsc);
+  }));
+}
+for (const btn of document.querySelectorAll('.block-fold > summary .info-btn')) {
+  btn.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const cb = document.getElementById(btn.getAttribute('for'));
+    if (!cb) return;
+    cb.checked = !cb.checked;
+    if (cb.checked) {
+      const fold = btn.closest('details.block-fold');
+      if (fold) fold.open = true;
+    }
+  });
+}
+for (const btn of document.querySelectorAll('[data-ht-more]')) {
+  btn.addEventListener('click', () => {
+    const wrap = btn.closest('.ht-wrap');
+    if (!wrap) return;
+    for (const row of wrap.querySelectorAll('tr.ht-clipped')) row.classList.remove('ht-clipped');
+    btn.hidden = true;
   });
 }
 for (const view of document.querySelectorAll('.record-view')) {
@@ -1060,6 +1143,8 @@ def _build_state_css(scopes):
         + ",\n".join(f"#{key}:checked ~ .shell .scope-{key[3:]}" for key in state_ids if key.startswith("sc-"))
         + ",\n"
         + ",\n".join(f"#{key}:checked ~ .shell .fbscope-{key[3:]}" for key in state_ids if key.startswith("fb-"))
+        + ",\n"
+        + ",\n".join(f"#{key}:checked ~ .shell .invscope-{key[4:]}" for key in state_ids if key.startswith("inv-"))
         + " { display: block; }\n"
         + owner_css
         + ",\n".join(f"#kpi-d{i}:checked ~ .shell .kpi-drawer-{i}" for i in range(1, 5))
@@ -1205,16 +1290,53 @@ def _sparkline(values, *, hero=False):
             f'stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>')
 
 
+def _render_tip_body(tip):
+    """Render structured (label, text) bullet pairs or clean multi-line prose inside ⓘ info boxes."""
+    if not tip:
+        return ""
+    if isinstance(tip, (list, tuple)):
+        items = []
+        for entry in tip:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                k, v = entry
+                if v:
+                    items.append(f'<li><strong>{_escape(k)}</strong><span>{_escape(v)}</span></li>')
+            elif entry:
+                items.append(f'<li><span>{_escape(entry)}</span></li>')
+        return f'<div class="info-tip-body"><ul class="tip-list">{"".join(items)}</ul></div>' if items else ""
+    return f'<div class="info-tip-body">{_escape(tip)}</div>'
+
+
 def _block(title, body, controls="", *, tip="", meta=""):
     tip_id = f"tip-{hashlib.md5(title.encode('utf-8')).hexdigest()[:8]}" if tip else ""
     tip_input = f'<input type="checkbox" class="state-radio tip-toggle" id="{tip_id}">' if tip else ""
-    tip_btn = f'<label class="info-btn" for="{tip_id}">口径</label>' if tip else ""
-    tip_body = f'<div class="info-tip-body">{_escape(tip)}</div>' if tip else ""
+    tip_btn = f'<label class="info-btn" for="{tip_id}" title="查看口径说明" aria-label="口径说明"></label>' if tip else ""
+    tip_body = _render_tip_body(tip)
     meta_html = f'<span class="block-meta">{meta}</span>' if meta else ""
     return (
         f'<div class="panel-block">{tip_input}'
         f'<div class="block-head"><div class="block-title-wrap"><h2>{title}</h2>{meta_html}{tip_btn}</div>{controls}</div>'
         f'{tip_body}{body}</div>'
+    )
+
+
+def _block_fold(title, body, controls="", *, tip="", meta="", is_open=True, hint=""):
+    """Collapsible L1 card block: compact ⓘ trigger lives inline in summary; controls stay in body."""
+    tip_id = f"tip-fold-{hashlib.md5(title.encode('utf-8')).hexdigest()[:8]}" if tip else ""
+    tip_input = f'<input type="checkbox" class="state-radio tip-toggle" id="{tip_id}">' if tip else ""
+    tip_btn = f'<label class="info-btn" for="{tip_id}" title="查看口径说明" aria-label="口径说明"></label>' if tip else ""
+    tip_body = _render_tip_body(tip)
+    meta_html = f'<span class="block-meta">{meta}</span>' if meta else ""
+    open_attr = " open" if is_open else ""
+    ctrl_bar = f'<div class="fold-ctrl-bar">{controls}</div>' if controls else ""
+    hint_html = f'<span>{_escape(hint)}</span>' if hint else ""
+    return (
+        f'<div class="panel-block">{tip_input}'
+        f'<details class="block-fold"{open_attr}>'
+        f'<summary><span class="fold-left"><h2>{title}</h2>{meta_html}{tip_btn}</span>'
+        f'<span class="fold-right">{hint_html}<i class="fold-chev" aria-hidden="true"></i></span></summary>'
+        f'<div class="block-fold-body">{tip_body}{ctrl_bar}{body}</div>'
+        f'</details></div>'
     )
 
 
@@ -1615,11 +1737,12 @@ def _allocation(payload, scopes):
             total = sum(values.values())
             markets = [dict(market=k, valueCny=v, pct=v * 100 / total) for k, v in values.items()] if total else []
         blocks.append(f'<div class="only-{slug}">{body}{_market_strip(markets)}</div>')
-    tip = (f'含股票、场外基金底层穿透、银行理财、黄金商品及现金货基，基准日 {payload.get("householdAllocAsOf") or payload["asOf"]}。'
-           '每格约占 1%，按最大余数法取整，非零类别至少一格。以图例金额与实际占比为准。'
-           '无法按正值分配时列示账户汇总。')
-    return _block("大类资产穿透配置" if has_matrix else "账户净值汇总", "".join(blocks),
-                  meta="".join(meta), tip=tip)
+    tip = [
+        ("统计范围", f'股票、场外基金底层穿透、银行理财、黄金商品及现金货基（基准日 {payload.get("householdAllocAsOf") or payload["asOf"]}）'),
+        ("方阵规则", "共 100 格，每格约 1%，非零类别至少 1 格，精确占比以图例为准"),
+    ]
+    return _block_fold("大类资产穿透配置" if has_matrix else "账户净值汇总", "".join(blocks),
+                       meta="".join(meta), tip=tip, is_open=True)
 
 
 def _concentration_block(payload):
@@ -1631,9 +1754,12 @@ def _concentration_block(payload):
         f'<span class="conc-val">{_money(row["valueCny"])} · {row["weightPct"]:.1f}%</span></div>'
         for row in top
     )
-    return _block(
+    top3_pct = sum(row["weightPct"] for row in top[:3])
+    meta = f"前 {min(len(top), 3)} 占 {top3_pct:.0f}%" if top else ""
+    return _block_fold(
         "直接持仓重仓集中度",
         f'<div class="conc-list" id="top-concentration">{top_rows or _notice("暂无在持证券")}</div>',
+        meta=meta, is_open=True,
     )
 
 
@@ -1681,42 +1807,52 @@ def _performance_block(payload):
     fnd_unlocked = fnd.get("xirr") is not None
     cmb_unlocked = cmb.get("xirr") is not None
 
+    def _wan1(val):
+        if val is None:
+            return "—"
+        return f"{val / 10000:,.1f}万"
+
+    def _pnl_wan(val):
+        if val is None:
+            return "—"
+        sign = "+" if val > 0 else "-" if val < 0 else ""
+        av = abs(val)
+        return f"{sign}¥{av / 10000:,.2f}万" if av >= 10000 else f"{sign}¥{av:,.0f}"
+
+    def _kpi_lines(data, unlocked, empty_lbl="观测满 30 天后解锁"):
+        if not unlocked:
+            reason = (data or {}).get("reason") or empty_lbl
+            return _escape(reason), ("观测满 30 天后重算" if "30 天" not in reason else "")
+        pnl_v = data.get("total_pnl_cny")
+        line1 = f'<span class="{_pnl(pnl_v)}">盈亏 {_escape(_pnl_wan(pnl_v))}</span>'
+        in_v, nav_v = data.get("cum_net_inflow_cny"), data.get("end_nav_cny")
+        line2 = f'{in_v / 10000:,.1f} → {nav_v / 10000:,.1f}万' if in_v is not None and nav_v is not None else ""
+        return line1, line2
+
     kpi_cards = [
-        (
-            "股票组合全周期 XIRR",
-            _pct_str(stk.get("xirr")) if stk_unlocked else "尚未解锁",
-            _pnl(stk.get("xirr")) if stk_unlocked else "",
-            f'累计净投入 {_wan(stk.get("cum_net_inflow_cny"))} · 净盈亏 {_money(stk.get("total_pnl_cny"), 0, signed=True)}{prev_xirr_note}'
-            if stk_unlocked else _unlock_note(stk),
-        ),
-        (
-            "场外基金全周期 XIRR",
-            _pct_str(fnd.get("xirr")) if fnd_unlocked else ("尚未解锁" if fnd else "—"),
-            _pnl(fnd.get("xirr")) if fnd_unlocked else "",
-            f'累计净投入 {_wan(fnd.get("cum_net_inflow_cny"))} · 当前 {_wan(fnd.get("end_nav_cny"))}（含已清仓产品收益）'
-            if fnd_unlocked else (_unlock_note(fnd) if fnd.get("cum_net_inflow_cny") or fnd.get("end_nav_cny") else "暂无场外基金历史流水"),
-        ),
-        (
-            "本人证券与基金合并 XIRR",
-            _pct_str(cmb.get("xirr")) if cmb_unlocked else "尚未解锁",
-            _pnl(cmb.get("xirr")) if cmb_unlocked else "",
-            f'已建绩效账本合计：净投入 {_wan(cmb.get("cum_net_inflow_cny"))} · 当前 {_wan(cmb.get("end_nav_cny"))} · 累计盈亏 {_money(cmb.get("total_pnl_cny"), 0, signed=True)}（不含配偶银行理财/基金）'
-            if cmb_unlocked else _unlock_note(cmb),
-        ),
+        ("合并年化", _pct_str(cmb.get("xirr")) if cmb_unlocked else "尚未解锁", _pnl(cmb.get("xirr")) if cmb_unlocked else "",
+         *_kpi_lines(cmb, cmb_unlocked)),
+        ("股票年化", _pct_str(stk.get("xirr")) if stk_unlocked else "尚未解锁", _pnl(stk.get("xirr")) if stk_unlocked else "",
+         *_kpi_lines(stk, stk_unlocked)),
+        ("基金年化", _pct_str(fnd.get("xirr")) if fnd_unlocked else ("尚未解锁" if fnd else "—"),
+         _pnl(fnd.get("xirr")) if fnd_unlocked else "", *_kpi_lines(fnd, fnd_unlocked, "暂无流水")),
     ]
     kpis_html = '<div class="perf-kpis">' + "".join(
         f'<div class="perf-kpi"><p class="perf-kpi-label">{_escape(lbl)}</p>'
         f'<p class="perf-kpi-val {cls}">{_escape(val)}</p>'
-        f'<p class="perf-kpi-sub">{_escape(sub)}</p></div>'
-        for lbl, val, cls, sub in kpi_cards
+        f'<p class="perf-kpi-line">{l1}</p>'
+        + (f'<p class="perf-kpi-line muted-line">{_escape(l2)}</p>' if l2 else "")
+        + '</div>'
+        for lbl, val, cls, l1, l2 in kpi_cards
     ) + "</div>"
 
+    perf_meta = f'合并 {_pct_str(cmb.get("xirr"))}' if cmb_unlocked else (f'股票 {_pct_str(stk.get("xirr"))}' if stk_unlocked else "")
     has_chart_years = bool(years) and any(
         y.get("dietz_return") is not None or (y.get("stock_net_inflow_cny") or 0) > 0 or (y.get("fund_net_inflow_cny") or 0) > 0
         for y in years
     )
     if not has_chart_years:
-        return _block("历年收益率（XIRR）", kpis_html)
+        return _block_fold("金融投资绩效（XIRR）", kpis_html, meta=perf_meta, is_open=True)
 
     # Chart 1: Single-axis Cumulative Principal (Stock + Fund when observed) + Cumulative PnL = Year-End NAV
     w, h = 520, 236
@@ -1907,17 +2043,19 @@ def _performance_block(payload):
         c1_legend.append('<span><span class="dot" style="background:transparent;border:1.5px dashed var(--neg)"></span>累计亏损</span>')
     c1_legend.append('<span><span class="dot" style="background:var(--chart-c);border-radius:50%"></span>年末净值</span>')
 
+    has_combined_annual = any(y.get("combined_dietz_return") is not None for y in years)
+    c2_title = "股票与基金逐年收益率" if has_combined_annual else "股票组合逐年收益率"
     charts_html = f'''<div class="perf-charts">
       <div class="chart-card">
         <div class="chart-head">
-          <p class="chart-title">累计投入本金 + 累计损益 = 年末净值（单轴同尺标）</p>
+          <p class="chart-title">累计投入与年末净值</p>
           <div class="chart-legend">{"".join(c1_legend)}</div>
         </div>
         {svg_inflow}
       </div>
       <div class="chart-card">
         <div class="chart-head">
-          <p class="chart-title">股票组合逐年收益率（资金加权 Dietz）</p>
+          <p class="chart-title">{_escape(c2_title)}</p>
           <div class="chart-legend">
             <span><span class="dot" style="background:var(--pos)"></span>正收益</span>
             <span><span class="dot" style="background:var(--neg)"></span>负收益</span>
@@ -1941,15 +2079,23 @@ def _performance_block(payload):
             f'<span class="{_pnl(dietz)}"><strong>{_escape(_pct_str(dietz))}</strong></span>',
             f'<span class="{_pnl(cxirr)}">{_escape(_pct_str(cxirr))}</span>',
         ))
-    table_html = _table(
-        ("年份", "股票净投入", "基金净投入", "股票年末净值", "股票当年盈亏", "当年收益率", "截至年末累计 XIRR"),
-        t_rows,
+    table_html = (
+        f'<details class="xp"><summary>查看逐年绩效核对明细（{len(t_rows)} 年）</summary>'
+        + _table(
+            ("年份", "股票净投入", "基金净投入", "股票年末净值", "股票当年盈亏", "当年收益率", "截至年末累计 XIRR"),
+            t_rows,
+        )
+        + '</details>'
     )
-    xirr_tip = (
-        "股票组合已剔除跨户内部划转；"
-        "年末净值按各年末收盘价及汇率估值，含分红、利息与汇兑。* 为本年截至今日（YTD）。"
-    )
-    return _block("历年收益率（XIRR）", kpis_html + charts_html + table_html, tip=xirr_tip)
+    xirr_tip = [
+        ("统计范围", "已建完整资金流的股票与场外基金（含已清仓收益，已剔除跨户内部划转）"),
+        ("未纳入项", "银行理财与黄金为持仓快照口径，累计盈亏见上方持仓，不参与多年度 XIRR"),
+        ("图表口径", "左图有年末净值年份同步纳入基金；右图按资金加权 Dietz 核算（* 为本年 YTD）"),
+    ]
+    if stk.get("prev_year_end_xirr") is not None:
+        xirr_tip.append(("历史参考", f'股票组合上年末累计 XIRR 曾达 {_pct_str(stk.get("prev_year_end_xirr"))}'))
+    return _block_fold("金融投资绩效（XIRR）", kpis_html + charts_html + table_html,
+                       tip=xirr_tip, meta=perf_meta, is_open=True)
 
 
 def _attribution_and_benchmark_block(payload):
@@ -1962,47 +2108,79 @@ def _attribution_and_benchmark_block(payload):
     if not benchmarks and not attr.get("top_winners") and not attr.get("top_losers") and attr.get("twr_annualized") is None:
         return ""
 
-    # 1. Left Card: Dollar-Matched Benchmark Comparison
+    # 1. Left Card: Dollar-Matched Benchmark Comparison (Portfolio -> CN10Y risk-free baseline -> Equity indices)
     bench_items = []
     if stk.get("xirr") is not None:
-        bench_items.append(("股票组合", stk.get("xirr"), stk.get("total_pnl_cny"), None, None, True))
+        bench_items.append(("股票组合", stk.get("xirr"), stk.get("total_pnl_cny"), None, None, "self", ""))
     preferred = ("QQQ", "SPY", "CSI300")
-    ordered_keys = [k for k in preferred if k in benchmarks] + [k for k in benchmarks if k not in preferred]
+    ordered_keys = [k for k in preferred if k in benchmarks] + [
+        k for k in benchmarks if k not in preferred and k != "CN10Y"
+    ] + (["CN10Y"] if "CN10Y" in benchmarks else [])
     for key in ordered_keys:
         b = benchmarks.get(key)
-        if b and b.get("xirr") is not None:
-            bench_items.append((b["label"], b["xirr"], b.get("total_pnl_cny"), b.get("alpha"), b.get("excess_pnl_cny"), False))
+        if not b:
+            continue
+        xr = b.get("xirr")
+        ref_tag = ""
+        kind = "bond" if (key == "CN10Y" or b.get("is_rate_baseline")) else "index"
+        if xr is not None:
+            pnl, alpha, ex_pnl = b.get("total_pnl_cny"), b.get("alpha"), b.get("excess_pnl_cny")
+            if kind == "bond" and b.get("quote_date"):
+                ref_tag = f'{b["quote_date"]} 利率'
+        elif b.get("reference_xirr") is not None:
+            xr = b.get("reference_xirr")
+            pnl = b.get("reference_total_pnl_cny")
+            alpha = b.get("reference_alpha")
+            ex_pnl = b.get("reference_excess_pnl_cny")
+            qd = (b.get("quote_date") or "")[5:]
+            ref_tag = f"截至 {qd}" if qd else "旧值参考"
+        else:
+            continue
+        bench_items.append((b["label"], xr, pnl, alpha, ex_pnl, kind, ref_tag))
 
+    all_pos = all((x[1] or 0.0) >= 0 for x in bench_items)
     max_abs_xirr = max((abs(x[1] or 0.0) for x in bench_items), default=0.1) or 0.1
     bench_bars = []
-    bench_rows = []
-    for lbl, xr, pnl, alpha, ex_pnl, is_self in bench_items:
-        half_w = min(49.0, abs(xr) / max_abs_xirr * 47.0)
-        left_pct = 50.0 if xr >= 0 else 50.0 - half_w
-        bar_col = "var(--accent)" if is_self else ("var(--pos)" if xr >= 0 else "var(--neg)")
-        name_html = f'<strong>{_escape(lbl)}</strong>' if is_self else _escape(lbl)
+    for lbl, xr, pnl, alpha, ex_pnl, kind, ref_tag in bench_items:
+        if all_pos:
+            left_pct = 0.0
+            bar_w = min(98.0, abs(xr) / max_abs_xirr * 96.0)
+            mid_html = ""
+        else:
+            bar_w = min(49.0, abs(xr) / max_abs_xirr * 47.0)
+            left_pct = 50.0 if xr >= 0 else 50.0 - bar_w
+            mid_html = '<div class="attr-mid"></div>'
+        # Consistent color semantics: Accent = self portfolio, neutral slate (--text-3) = risk-free baseline (avoid green in PnL charts!), Pos/Neg = equity indices
+        if kind == "self":
+            bar_col = "var(--accent)"
+        elif kind == "bond":
+            bar_col = "var(--text-3)"
+        else:
+            bar_col = "var(--pos)" if xr >= 0 else "var(--neg)"
+        name_html = f'<strong>{_escape(lbl)}</strong>' if kind == "self" else _escape(lbl)
+        tag_html = f'<span class="attr-ref-tag">{_escape(ref_tag)}</span>' if ref_tag else ""
+        if kind == "self":
+            sub_right = f'盈亏 {_wan_short(pnl, signed=True)}' if pnl is not None else ""
+        elif alpha is not None:
+            verb = "跑赢" if alpha >= 0 else "跑输"
+            ex_txt = f" ({_wan_short(ex_pnl, signed=True)})" if ex_pnl is not None else ""
+            sub_right = f'<span class="{_pnl(alpha)}">{verb} {_escape(_pct_str(alpha))}{_escape(ex_txt)}</span>'
+        else:
+            sub_right = ""
         bench_bars.append(
-            f'<div class="attr-row"><span class="conc-name" title="{_escape(lbl)}">{name_html}</span>'
-            f'<div class="attr-track"><div class="attr-mid"></div>'
-            f'<div class="attr-bar" style="left:{left_pct:.1f}%;width:{max(1.5, half_w):.1f}%;background:{bar_col}"></div></div>'
-            f'<span class="attr-amt {_pnl(xr)}">{_escape(_pct_str(xr))}</span></div>'
+            f'<div class="attr-row is-bench">'
+            f'<div class="attr-name-wrap"><span class="conc-name" title="{_escape(lbl)}">{name_html}</span>{tag_html}</div>'
+            f'<div class="attr-track">{mid_html}'
+            f'<div class="attr-bar" style="left:{left_pct:.1f}%;width:{max(2.0, bar_w):.1f}%;background:{bar_col}"></div></div>'
+            f'<div class="attr-amt-wrap"><span class="attr-amt {_pnl(xr) if kind != "bond" else ""}">{_escape(_pct_str(xr))}</span>'
+            + (f'<span class="attr-sub">{sub_right}</span>' if sub_right else "")
+            + '</div></div>'
         )
-        if not is_self:
-            bench_rows.append((
-                _escape(lbl),
-                f'<span class="{_pnl(pnl)}">{_escape(_money(pnl, 0, signed=True))}</span>',
-                f'<span class="{_pnl(alpha)}"><strong>{_escape(_pct_str(alpha))}</strong></span>',
-                f'<span class="{_pnl(ex_pnl)}">{_escape(_money(ex_pnl, 0, signed=True))}</span>',
-            ))
 
     left_card = (
         '<div class="chart-card">'
         '<div class="chart-head"><p class="chart-title">同日同额基准对照</p></div>'
-        + "".join(_notice(f'{key} · {b.get("quote_date") or "缺报价"} · ' +
-                          ("对比暂停" if not b.get("quote_usable")
-                           else b["verification"])) for key, b in benchmarks.items() if b.get("verification"))
-        + (f'<div class="attr-list" style="margin-bottom:12px">{"".join(bench_bars)}</div>' if bench_bars else _notice("满足 30 天观测期后自动解锁同日同额宽基对照"))
-        + (_table(("对照基准", "基准盈亏", "超额 XIRR", "超额盈亏"), bench_rows) if bench_rows else "")
+        + (f'<div class="attr-list">{"".join(bench_bars)}</div>' if bench_bars else _notice("满足 30 天观测期后自动解锁同日同额宽基对照"))
         + "</div>"
     )
 
@@ -2073,11 +2251,15 @@ def _attribution_and_benchmark_block(payload):
         '</div>'
     )
 
-    attr_tip = f'基准按完全相同投入日期与金额含息复权折人民币对照；TWR 看选股，XIRR 看落袋。{idx_note}'
-    return _block(
+    attr_tip = [
+        ("同日同额基准", "按股票组合相同投入日与金额含息折人民币模拟；国债按中债 10 年期季度到期收益率逐期复利"),
+        ("TWR 与 XIRR", "TWR 衡量选股表现，XIRR 衡量实际落袋收益，二者之差反映加仓节奏"),
+        ("盈亏核对", f'五项合计 {_money(attr.get("total_pnl_cny"), 2, signed=True)}（宽基指数 {_money(idx_stk.get("broad_index_cny"), 0, signed=True)} · 个股 {_money(idx_stk.get("individual_stocks_cny"), 0, signed=True)}）'),
+    ]
+    return _block_fold(
         "收益归因",
         f'<div class="perf-charts">{left_card}{right_card}</div>{rank_html}',
-        tip=attr_tip,
+        tip=attr_tip, is_open=True,
     )
 
 
@@ -2142,17 +2324,18 @@ def _freshness_block(payload):
         out = []
         for item in subset:
             st = item["status"]
-            bcls = "badge-ok" if st == "新鲜" else ("badge-danger" if st == "已过期" else "badge-warn")
+            bcls = "badge-danger" if st == "已过期" else ("badge-warn" if st != "新鲜" else "")
             age_str = f'{item["age_days"]} 天' if item.get("age_days") is not None else "—"
             th_str = ("应到 " + item["expected"] if item.get("expected") else
                       f'≤ {item["threshold_days"]} 天' if item.get("threshold_days") is not None else "—")
+            status_cell = f'<span class="badge {bcls}">{_escape(st)}</span>' if bcls else '<span class="faint">正常</span>'
             out.append((
                 f'<strong>{_escape(item["label"])}</strong><div class="cell-note">{_escape(item["detail"])}</div>',
                 _escape(item["category"]),
                 _escape(item.get("latest_date") or "—"),
                 _escape(age_str),
                 _escape(th_str),
-                f'<span class="badge {bcls}">{_escape(st)}</span>',
+                status_cell,
             ))
         return out
 
@@ -2181,20 +2364,40 @@ def _freshness_block(payload):
     )
 
 
+def _normalize_fund_meta(item, member_names):
+    """Normalize (owner_label, institution, category) so every fund row shares an isomorphic schema."""
+    owner_id = item.get("owner", "all")
+    owner_name = member_names.get(owner_id, "")
+    acct = (item.get("account") or "").strip()
+    # Strip embedded owner prefix like "成员A · 某银行" so owner is rendered uniformly across all rows
+    if owner_name and acct.startswith(owner_name):
+        rest = acct[len(owner_name):].lstrip(" ·-/")
+        if rest:
+            acct = rest
+    cat = (item.get("category") or "场外基金").strip()
+    sub = (item.get("subAccount") or "").strip()
+    # Keep informative sub-account labels (e.g. "债基的钱", "多宝理财") but drop redundant noise ("基金", "理财", "黄金", "贵金属")
+    redundant = {"基金", "理财", "黄金", "贵金属", "默认账户", "券商货基", "活钱货基"}
+    extra_sub = sub if (sub and sub not in redundant and sub not in cat and cat not in sub) else ""
+    return owner_name, acct, cat, extra_sub
+
+
 def _funds_and_bonds_block(payload, scopes, slug_map):
     items = payload.get("fundAndBondItems") or []
     if not items:
         return ""
     ov = payload.get("ownerViews") or {}
+    member_names = {m["id"]: m["name"] for m in payload.get("members") or ()}
+    multi_member = len(member_names) > 1
     bond_cny = payload.get("bondLookthroughCny") or 0
     meta_html = "".join(
         f'<span class="only-{slug}">{_money((ov.get(sc) or {}).get("fundBondActiveCny") or 0)}</span>'
         for sc, _, _, slug in scopes
     )
-    fb_tip = (
-        f'穿透债券固收敞口合计 {_money(bond_cny, 2)}（含场外基金底层债基与银行固收理财）；'
-        f'混合型或固收+产品底层含权益敞口，并非纯债。'
-    )
+    fb_tip = [
+        ("债券固收敞口", f'穿透合计 {_money(bond_cny, 2)}（含场外债基与银行固收理财）'),
+        ("风险提示", "混合型与固收+产品底层含权益敞口，并非纯债"),
+    ]
 
     active_items = sorted([x for x in items if x["active"]], key=lambda x: -(x["valueCny"] or 0))
     closed_items = [x for x in items if not x["active"]]
@@ -2214,129 +2417,240 @@ def _funds_and_bonds_block(payload, scopes, slug_map):
         '</div>'
     )
 
-    def _render_item(item):
+    def _render_item(item, *, clipped=False):
         owner_slug = slug_map.get(item.get("owner", "all"), "all")
         st = item.get("status") or ("在持" if item["active"] else "已清仓")
         st = {"active": "在持", "closed": "已清仓"}.get(st, st)
+        owner_name, inst, cat, extra_sub = _normalize_fund_meta(item, member_names)
+        owner_prefix = f'<span class="only-all">{_escape(owner_name)} · </span>' if (multi_member and owner_name) else ""
+        sub_html = f'{owner_prefix}{_escape(inst)} · {_escape(cat)}'
+
         if item.get("pnlCny") is not None:
-            pct_str = f' ({item["returnPct"]:+.2f}%)' if item.get("returnPct") is not None else ""
-            pnl_html = f'<span class="{_pnl(item["pnlCny"])}">{_escape(_money(item["pnlCny"], 2, signed=True))}{_escape(pct_str)}</span>'
+            pct_str = f'{item["returnPct"]:+.2f}%' if item.get("returnPct") is not None else ""
+            pnl_pri = f'<span class="{_pnl(item["pnlCny"])}">{_escape(_money(item["pnlCny"], 0, signed=True))}</span>'
+            pnl_sec = f'<span class="{_pnl(item["pnlCny"])}">{_escape(pct_str)}</span>' if pct_str else ""
+            pnl_sort = item["pnlCny"]
         elif item.get("pnlText"):
             def _txt_cls(text):
                 s = str(text)
-                return "pos" if s.startswith("+") else ("neg" if s.startswith("-") else "asset-sub")
+                return "pos" if s.startswith("+") else ("neg" if s.startswith("-") else "faint")
             if item.get("pnlTextCny") and item["pnlTextCny"] != item["pnlText"]:
-                pnl_html = (
+                pnl_pri = (
                     f'<span class="v-cny {_txt_cls(item["pnlTextCny"])}">{_escape(item["pnlTextCny"])}</span>'
                     f'<span class="v-orig {_txt_cls(item["pnlText"])}">{_escape(item["pnlText"])}</span>'
                 )
             else:
-                pnl_html = f'<span class="{_txt_cls(item["pnlText"])}">{_escape(item["pnlText"])}</span>'
+                pnl_pri = f'<span class="{_txt_cls(item["pnlText"])}">{_escape(item["pnlText"])}</span>'
+            pnl_sec = ""
+            pnl_sort = 0
         else:
-            pnl_html = '<span class="asset-sub">—</span>'
+            pnl_pri, pnl_sec, pnl_sort = '<span class="faint">—</span>', "", 0
+
         if item["active"]:
             if item.get("valueOrigDisplay") and item.get("currency", "CNY") != "CNY":
                 val_html = (
-                    f'<span class="v-cny">{_money(item["valueCny"], 2)}</span>'
+                    f'<span class="v-cny">{_money(item["valueCny"], 0)}</span>'
                     f'<span class="v-orig">{_escape(item["valueOrigDisplay"])}</span>'
                 )
             else:
-                val_html = _money(item["valueCny"], 2)
+                val_html = _money(item["valueCny"], 0)
         else:
             val_html = "已清仓"
-        account = " · ".join(filter(None, [item["account"], item.get("subAccount")]))
         principal = _text(item.get("origDisplay"))
-        cat = item.get("category") or "场外基金"
-        label = "原币余额" if cat == "货币基金 (T+0)" else "投入本金"
-        fields = [("产品", _text(item["name"])), ("账户", _text(account)), ("类别", _text(cat)),
-                  ("状态", _text(st)), (label, principal), ("当前市值", val_html if item["active"] else "¥0.00"),
-                  ("累计收益", pnl_html), ("核验日期", _text(item.get("asOf"))), ("说明", _text(item.get("note")))]
         stamp = {"gold": "金", "wmp": "理", "mmf": "货"}.get(item.get("group"), "基")
-        badge = f'<span class="chip-s info">{_escape(st)}</span>' if st not in ("在持", "已清仓") else ""
-        summary_pnl = pnl_html
-        if item.get("pnlCny") is not None:
-            rate = f' {item["returnPct"]:+.1f}%' if item.get("returnPct") is not None else ""
-            summary_pnl = (f'<span class="{_pnl(item["pnlCny"])}">'
-                           f'{_money(item["pnlCny"], signed=True)}{rate}</span>')
-        return _dense_row(stamp, _escape(item["name"]) + badge, _escape(f"{cat} · {account}"), val_html,
-                          summary_pnl, fields, wide=(principal, _text(st)), attrs=f' data-owner="{owner_slug}"')
+        # No News Is Good News: omit normal "在持"/"已清仓" badges; only show special note like "锁定中" / "定投"
+        special_st = f'<span class="ht-sub">（{_escape(st)}）</span>' if st not in ("在持", "已清仓") else ""
+        clip_cls = " ht-clipped" if clipped else ""
+
+        # Incremental detail only (no repetition of product name / current value / category)
+        meta_bits = []
+        if owner_name:
+            meta_bits.append(f'<span>归属<b>{_escape(owner_name)}</b></span>')
+        full_acct = f"{inst} · {extra_sub}" if extra_sub else inst
+        meta_bits.append(f'<span>账户<b>{_escape(full_acct)}</b></span>')
+        if item.get("asOf"):
+            meta_bits.append(f'<span>核验日<b>{_escape(item["asOf"])}</b></span>')
+        if st not in ("在持", "已清仓"):
+            meta_bits.append(f'<span>状态<b>{_escape(st)}</b></span>')
+        note_html = f'<div class="ht-meta-row"><span>说明<b>{_escape(item["note"])}</b></span></div>' if item.get("note") else ""
+
+        return (
+            f'<tr class="ht-main{clip_cls}" data-owner="{owner_slug}" aria-expanded="false">'
+            f'<td data-sort-cny="{_escape(item["name"])}" data-sort-orig="{_escape(item["name"])}">'
+            f'<div class="ht-name-cell"><span class="ht-stamp">{stamp}</span>'
+            f'<div><div class="ht-title">{_escape(item["name"])}{special_st}</div>'
+            f'<div class="ht-sub">{sub_html}</div></div></div></td>'
+            f'<td class="num" data-sort-cny="{item.get("valueCny") or 0}" data-sort-orig="{item.get("valueCny") or 0}">'
+            f'<span class="ht-pri">{val_html}</span></td>'
+            f'<td class="num" data-sort-cny="{pnl_sort}" data-sort-orig="{pnl_sort}">'
+            f'<span class="ht-pri">{pnl_pri}</span>' + (f'<span class="ht-sec">{pnl_sec}</span>' if pnl_sec else "") + '</td>'
+            f'<td class="num"><span class="ht-sec">{principal}</span></td>'
+            f'</tr>'
+            f'<tr class="ht-detail" data-owner="{owner_slug}" hidden><td colspan="4">'
+            f'<div class="ht-detail-box"><div class="ht-meta-row">{"".join(meta_bits)}</div>{note_html}</div>'
+            f'</td></tr>'
+        )
 
     def render(subset, scope):
-        groups = defaultdict(list)
+        if not subset:
+            return f'<div class="fbscope fbscope-{scope}">{_notice("暂无记录")}</div>'
+        clip_n = 6 if scope == "active" and len(subset) > 8 else 0
         if scope == "account":
+            groups = defaultdict(list)
             for item in subset:
                 groups[item["account"], slug_map.get(item["owner"], "all")].append(item)
-        if groups:
+
             def subtotal(group):
                 return sum(x["valueCny"] or 0 for x in group)
 
-            body = "".join(
-                _group(f"{account} · {len(group)} 项", "".join(_render_item(x) for x in group),
-                       _money(subtotal(group), 2), attrs=f' data-owner="{owner}"')
-                for (account, owner), group in sorted(groups.items(), key=lambda pair: -subtotal(pair[1]))
-            )
+            body_rows = []
+            for (account, owner), group in sorted(groups.items(), key=lambda pair: -subtotal(pair[1])):
+                body_rows.append(
+                    f'<tr class="ht-group-row" data-owner="{owner}"><td colspan="4">'
+                    f'<div class="ht-group-flex"><span>{_escape(account)} · {len(group)} 项</span>'
+                    f'<span class="num">{_money(subtotal(group), 0)}</span></div></td></tr>'
+                )
+                body_rows.extend(_render_item(x) for x in group)
+            body = "".join(body_rows)
         else:
-            body = "".join(_render_item(x) for x in subset)
-        listing = _dense_list("fund", ("产品 / 类别", "本金 / 原币", "状态", "市值 / 累计收益"), body, grouped=bool(groups))
-        return f'<div class="fbscope fbscope-{scope}">{listing}</div>'
+            body = "".join(_render_item(x, clipped=bool(clip_n and idx >= clip_n)) for idx, x in enumerate(subset))
 
-    return _block("基金理财明细", render(active_items, "active") + render(active_items, "account")
-                  + render(closed_items, "closed"), fb_controls, tip=fb_tip, meta=meta_html)
+        head = (
+            '<thead><tr>'
+            '<th><button type="button" data-ht-sort="0" data-ht-type="text">产品 / 归属</button></th>'
+            '<th aria-sort="descending"><button type="button" data-ht-sort="1" data-ht-type="number">当前市值</button></th>'
+            '<th><button type="button" data-ht-sort="2" data-ht-type="number">累计收益</button></th>'
+            '<th>本金 / 原币</th>'
+            '</tr></thead>'
+        )
+        more_btn = (
+            f'<button type="button" class="more" data-ht-more>展开其余 {len(subset) - clip_n} 项（共 {len(subset)} 项）</button>'
+            if clip_n else ""
+        )
+        hint = '<div class="ht-hint"><span>点按任意行查详情</span><span class="ht-swipe-cue">← 左右滑动看全列 →</span></div>'
+        return (
+            f'<div class="fbscope fbscope-{scope} ht-wrap">{hint}'
+            f'<div class="ht-scroll"><table class="htable">{head}<tbody>{body}</tbody></table></div>'
+            f'{more_btn}</div>'
+        )
+
+    return _block_fold(
+        "基金理财明细",
+        render(active_items, "active") + render(active_items, "account") + render(closed_items, "closed"),
+        fb_controls, tip=fb_tip, meta=meta_html, is_open=True, hint=f"{len(active_items)} 项",
+    )
 
 
 def _holding_views(rows, scope, slug_map):
+    if not rows:
+        return f'<div class="scope scope-{scope}">{_notice("暂无记录")}</div>'
     closed = scope == "closed"
-    labels = (("标的", "市场", "已实现损益", "累计净分红", "累计损益", "参考价") if closed else
-              ("账户与标的" if scope == "account" else "标的", "持股", "均价", "现价", "市值", "占比", "浮动损益", "累计损益", "涨跌幅"))
-    headers = [(label, "text" if i == 0 or closed and i == 1 else "number") for i, label in enumerate(labels)]
-    cards = []
+    tr_html = []
     for row in rows:
-        def dual_field(index, key, signed=True):
-            return labels[index], _dual(row, key, 2, signed=signed), row.get(key + "Cny"), row.get(key + "Orig")
-
         symbol = row["symbol"]
         price = _escape(_money(row.get("price"), 2, symbol))
         avg = _escape(_money(row.get("avgCost"), 2, symbol))
         sub = row["account"] if scope == "account" else row["market"]
         caption = _escape(f'{row["code"]} · {sub}')
         name = _escape(row["name"])
-        fields = [(labels[0], f"{name} · {caption}", row["name"])]
+        if row.get("note"):
+            name = '<i class="vdot"></i>' + name
+        owner_attr = f' data-owner="{slug_map.get(row["owner"], "all")}"' if scope == "account" else ""
+        spark = _sparkline(row.get("prices", []))
+        spark_html = f'<span class="ht-sp">{spark}</span>' if spark else ""
+        breakdown = " / ".join(f'{b["account"]} {b["shares"]} 股（均 {b["avgCost"]}）'
+                               for b in row.get("breakdown", ())) or row["account"]
+
         if closed:
-            fields.extend([("市场", _text(row["market"]), row["market"]), dual_field(2, "realized"),
-                           dual_field(3, "div"), dual_field(4, "cum"), ("参考价", price, row["price"])])
-            wide = (fields[2][1], fields[3][1], price)
-            value = _dual(row, "cum", signed=True)
-            secondary = "累计损益"
+            tr_html.append(
+                f'<tr class="ht-main" data-holding{owner_attr} aria-expanded="false">'
+                f'<td data-sort-cny="{_escape(row["name"])}" data-sort-orig="{_escape(row["name"])}">'
+                f'<div class="ht-name-cell"><span class="ht-stamp">{_escape(row["market"][:1])}</span>'
+                f'<div><div class="ht-title">{name}</div><div class="ht-sub">{caption}</div></div></div></td>'
+                f'<td class="num" data-sort-cny="{row.get("cumCny") or 0}" data-sort-orig="{row.get("cumOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "cum", 0, signed=True)}</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("realizedCny") or 0}" data-sort-orig="{row.get("realizedOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "realized", 0, signed=True)}</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("divCny") or 0}" data-sort-orig="{row.get("divOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "div", 0, signed=True)}</span></td>'
+                f'<td class="num"><span class="ht-sec">{price}</span></td>'
+                f'</tr>'
+                f'<tr class="ht-detail"{owner_attr} hidden><td colspan="5">'
+                f'<div class="ht-detail-box"><div class="ht-meta-row">'
+                f'<span>账户<b>{_escape(breakdown)}</b></span>'
+                f'<span>参考行情日<b>{_text(row.get("quoteDate"))}</b></span>'
+                + (f'<span class="warn">提示<b>{_escape(row["note"])}</b></span>' if row.get("note") else "")
+                + '</div></div></td></tr>'
+            )
         else:
             pct = f'{row["unrealPct"]:+.1f}%' if row.get("unrealPct") is not None else "—"
             weight = row.get("weightPct") if row["valueCny"] is not None else None
             weight_text = f"{weight:.1f}%" if weight is not None else "—"
-            fields.extend([("持股", _text(row["shares"]), row["sharesNum"]), ("均价", avg, row["avgCost"]),
-                           ("现价", price, row["price"]), dual_field(4, "value", False), ("占比", weight_text, weight),
-                           dual_field(6, "unreal"), dual_field(7, "cum"), ("涨跌幅", pct, row.get("unrealPct")),
-                           ("已实现损益", _dual(row, "realized", 2, signed=True)), ("净分红", _dual(row, "div", 2, signed=True))])
-            caption += f" · {weight_text}"
-            value = _dual(row, "value")
-            secondary = _dual(row, "unreal", signed=True)
-            if pct != "—":
-                secondary += f' <span class="{_pnl(row["unrealPct"])}">{pct}</span>'
-            wide = (f'{_text(row["shares"])} · {avg}', price, _dual(row, "cum", signed=True))
-        breakdown = " / ".join(f'{b["account"]} {b["shares"]} 股，均价 {b["avgCost"]}'
-                               for b in row.get("breakdown", ())) or row["account"]
-        fields.extend([("剩余成本", _dual(row, "cost", 2)), ("行情日期", _text(row.get("quoteDate"))),
-                       ("账户分布", _text(breakdown))])
-        if row.get("note"):
-            fields.append(("说明", _text(row["note"])))
-            name = '<i class="vdot"></i>' + name
-        attrs = ' data-holding'
-        if scope == "account":
-            attrs += f' data-owner="{slug_map.get(row["owner"], "all")}"'
-        cards.append(_dense_row(row["market"][:1], name, caption, value, secondary, fields, wide=wide,
-                                spark=_sparkline(row.get("prices", [])), attrs=attrs))
-    columns = (0, 2, 3, 5, 4) if closed else (0, "持股 / 均价", 3, 7, 4)
-    listing = _dense_list("hold", columns, "".join(cards), headers=headers,
-                          preferred=(4, 2, 3) if closed else (4, 6, 8, 0))
-    return f'<div class="scope scope-{scope}">{listing}</div>'
+            pct_cls = _pnl(row.get("unrealPct"))
+            tr_html.append(
+                f'<tr class="ht-main" data-holding{owner_attr} aria-expanded="false">'
+                f'<td data-sort-cny="{_escape(row["name"])}" data-sort-orig="{_escape(row["name"])}">'
+                f'<div class="ht-name-cell"><span class="ht-stamp">{_escape(row["market"][:1])}</span>'
+                f'<div><div class="ht-title">{name}{spark_html}</div>'
+                f'<div class="ht-sub">{caption}</div></div></div></td>'
+                f'<td class="num" data-sort-cny="{row.get("valueCny") or 0}" data-sort-orig="{row.get("valueOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "value")}</span>'
+                f'<span class="ht-sec">占 {weight_text}</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("unrealCny") or 0}" data-sort-orig="{row.get("unrealOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "unreal", signed=True)}</span>'
+                f'<span class="ht-sec {pct_cls}">{pct}</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("cumCny") or 0}" data-sort-orig="{row.get("cumOrig") or 0}">'
+                f'<span class="ht-pri">{_dual(row, "cum", signed=True)}</span>'
+                f'<span class="ht-sec">含已实现/分红</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("price") or 0}" data-sort-orig="{row.get("price") or 0}">'
+                f'<span class="ht-pri">{price}</span>'
+                f'<span class="ht-sec">均 {avg}</span></td>'
+                f'<td class="num" data-sort-cny="{row.get("sharesNum") or 0}" data-sort-orig="{row.get("sharesNum") or 0}">'
+                f'<span class="ht-pri">{_text(row["shares"])}</span></td>'
+                f'</tr>'
+                # Incremental detail only: PnL decomposition formula + remaining cost + account breakdown + quote date
+                f'<tr class="ht-detail"{owner_attr} hidden><td colspan="6">'
+                f'<div class="ht-detail-box">'
+                f'<div class="ht-formula">'
+                f'<span class="ht-formula-item"><span>已实现</span><strong>{_dual(row, "realized", 2, signed=True)}</strong></span>'
+                f'<span class="ht-formula-item"><span>+ 浮盈亏</span><strong>{_dual(row, "unreal", 2, signed=True)}</strong></span>'
+                f'<span class="ht-formula-item"><span>+ 净分红</span><strong>{_dual(row, "div", 2, signed=True)}</strong></span>'
+                f'<span class="ht-formula-item"><span>= 累计损益</span><strong>{_dual(row, "cum", 2, signed=True)}</strong></span>'
+                f'</div>'
+                f'<div class="ht-meta-row">'
+                f'<span>剩余成本<b>{_dual(row, "cost", 2)}</b></span>'
+                f'<span>账户分布<b>{_escape(breakdown)}</b></span>'
+                f'<span>行情日<b>{_text(row.get("quoteDate"))}</b></span>'
+                + (f'<span class="warn">提示<b>{_escape(row["note"])}</b></span>' if row.get("note") else "")
+                + '</div></div></td></tr>'
+            )
+
+    if closed:
+        head = (
+            '<thead><tr>'
+            '<th><button type="button" data-ht-sort="0" data-ht-type="text">标的</button></th>'
+            '<th aria-sort="descending"><button type="button" data-ht-sort="1" data-ht-type="number">累计损益</button></th>'
+            '<th><button type="button" data-ht-sort="2" data-ht-type="number">已实现损益</button></th>'
+            '<th><button type="button" data-ht-sort="3" data-ht-type="number">累计净分红</button></th>'
+            '<th>参考价</th>'
+            '</tr></thead>'
+        )
+    else:
+        head = (
+            '<thead><tr>'
+            '<th><button type="button" data-ht-sort="0" data-ht-type="text">标的</button></th>'
+            '<th aria-sort="descending"><button type="button" data-ht-sort="1" data-ht-type="number">市值 / 占比</button></th>'
+            '<th><button type="button" data-ht-sort="2" data-ht-type="number">浮盈 / 涨跌</button></th>'
+            '<th><button type="button" data-ht-sort="3" data-ht-type="number">累计损益</button></th>'
+            '<th><button type="button" data-ht-sort="4" data-ht-type="number">现价 / 均价</button></th>'
+            '<th><button type="button" data-ht-sort="5" data-ht-type="number">持股</button></th>'
+            '</tr></thead>'
+        )
+    hint = '<div class="ht-hint"><span>点按任意标的看盈亏构成</span><span class="ht-swipe-cue">← 左右滑动看全列 →</span></div>'
+    return (
+        f'<div class="scope scope-{scope} ht-wrap">{hint}'
+        f'<div class="ht-scroll"><table class="htable">{head}<tbody>{"".join(tr_html)}</tbody></table></div></div>'
+    )
 
 
 def _list_item(title, subtitle, value, value_detail=""):
@@ -2374,16 +2688,27 @@ def _week_boundary(point, drawer):
     return any(r["event"] and r["kind"] != "货基" for r in info.get("funds", ()))
 
 
+def _scope_change_items(point):
+    info = point.get("insight") or {}
+    added = [r for r in info.get("accounts", ()) if r.get("event") == "新纳入"]
+    removed = [r for r in info.get("accounts", ()) if r.get("event") == "移出"]
+    return added, removed
+
+
 def _week_context(point, drawer):
     info = point.get("insight", {})
     if drawer == 1 and point.get("scopeChanged"):
-        added = [r["kind"] for r in info.get("accounts", ()) if r["event"] == "新纳入"]
+        added, removed = _scope_change_items(point)
+        parts = []
         if added:
-            labels = [k for k in ("房产", "负债") if k in added]
-            if "金融账户" in added:
-                labels.append(f'{added.count("金融账户")} 个账户')
-            return f'注：本周纳入{"、".join(labels)}，非真实涨跌'
-        return "注：本周统计口径变化，非真实涨跌"
+            desc = "、".join(f'{r["name"]}（{_money(r["delta"], 0, signed=True)}）' for r in added)
+            parts.append(f"新增账户记录 {desc}")
+        if removed:
+            desc = "、".join(f'{r["name"]}（{_money(r["delta"], 0, signed=True)}）' for r in removed)
+            parts.append(f"移出账户 {desc}")
+        if parts:
+            return "；".join(parts)
+        return "本周统计范围变化"
     if info.get("refreshed") or info.get("firstPrice"):
         cnt = (info.get("refreshed") or 0) + (info.get("firstPrice") or 0)
         return f"注：本周 {cnt} 只持仓补齐或刷新报价，不能按单周盈亏解读"
@@ -2432,14 +2757,12 @@ def _week_drivers(point, drawer, *, collapsed=False):
 
     def line(row, *, is_account=False):
         ev = row.get("event") or ""
-        # Hide internal valuation-basis switch jargon on household account rows; keep scope and share-count events.
         if is_account and " → " in ev:
             ev = ""
         acct_gaps = gaps_by_acct.get(row["name"], ()) if is_account else ()
         badge = '<span class="wk-gap-tag">待核对</span>' if acct_gaps else ""
         sub_parts = [p for p in (ev, _gap_subtext(acct_gaps) if acct_gaps else "") if p]
         extra = f'<small>{_escape(" · ".join(sub_parts))}</small>' if sub_parts else ""
-        # Only pure market PnL uses red/green coloring; buys, sells, transfers and debt paydowns stay neutral.
         use_pnl_color = drawer == 3 or (
             drawer == 2 and not row.get("quantityChanged") and row.get("event") not in {"新纳入", "移出"}
         )
@@ -2448,38 +2771,58 @@ def _week_drivers(point, drawer, *, collapsed=False):
                 f'<b class="{cls}">{_money(row[key], 2, signed=True)}</b></div>')
 
     nonzero_items = [r for r in sorted(items, key=lambda r: -abs(r[key])) if r[key]]
-    rows = [line(r, is_account=(drawer == 1)) for r in nonzero_items]
+    scope_items = [r for r in nonzero_items if drawer == 1 and r.get("event") in {"新纳入", "移出"}]
+    regular_items = [r for r in nonzero_items if r not in scope_items]
+
+    sections = []
+    if scope_items:
+        sections.append('<div class="wk-drv-label">口径新增 / 移出</div>' + "".join(line(r, is_account=True) for r in scope_items))
+    if regular_items:
+        top_n = regular_items[:3]
+        rest_n = regular_items[3:]
+        if scope_items or len(regular_items) > 3:
+            sections.append('<div class="wk-drv-label">主要变动</div>' + "".join(line(r, is_account=(drawer == 1)) for r in top_n))
+        else:
+            sections.append("".join(line(r, is_account=(drawer == 1)) for r in top_n))
+        if rest_n:
+            sections.append(
+                f'<details><summary>其余 {len(rest_n)} 项较小变动</summary>'
+                + "".join(line(r, is_account=(drawer == 1)) for r in rest_n)
+                + '</details>'
+            )
+
+    unupdated_cnt = 0
     if drawer == 1 and gaps_by_acct:
         seen = {r["name"] for r in nonzero_items}
-        for acct_name, acct_gaps in gaps_by_acct.items():
-            if acct_name in seen:
-                continue
-            rows.append(
-                f'<div class="wk-line"><span>{_escape(acct_name)}<span class="wk-gap-tag">待核对</span>'
-                f'<small>{_escape(_gap_subtext(acct_gaps))}</small></span>'
-                f'<b class="wk-unverified">未更新</b></div>'
-            )
-    extra_rows = []
+        unupdated = [
+            f'<div class="wk-line"><span>{_escape(acct_name)}<span class="wk-gap-tag">待核对</span>'
+            f'<small>{_escape(_gap_subtext(acct_gaps))}</small></span>'
+            f'<b class="wk-unverified">未更新</b></div>'
+            for acct_name, acct_gaps in gaps_by_acct.items()
+            if acct_name not in seen
+        ]
+        if unupdated:
+            unupdated_cnt = len(unupdated)
+            sections.append('<div class="wk-drv-label">沿用旧快照（变动计 0）</div>' + "".join(unupdated))
+
     if drawer == 3 and info.get("realizedDelta") is not None and info["realizedDelta"]:
         rd = info["realizedDelta"]
-        extra_rows.append(
+        sections.append(
             f'<div class="wk-line"><span>本周股票卖出已实现损益</span>'
             f'<b class="{_pnl(rd)}">{_money(rd, 2, signed=True)}</b></div>'
         )
     if drawer == 1 and info.get("holdingsOnly"):
         changed = [r for r in info.get("securities", ()) if r.get("quantityChanged")]
         if changed:
-            extra_rows.append('<div class="wk-rule">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed)))
-    all_rows = rows + extra_rows
-    if not all_rows:
+            sections.append('<div class="wk-drv-label">持仓数量有变的证券 · 市值差额</div>' + "".join(map(line, changed)))
+
+    if not sections:
         return ""
+    total_cnt = len(nonzero_items) + unupdated_cnt
     if collapsed:
-        return (f'<div class="wk-rule"><details><summary>{summary_label}（{len(rows)} 项）</summary>'
-                f'{"".join(all_rows)}</details></div>')
-    body = f'<div class="wk-rule"><strong>{summary_label}</strong></div>' + "".join(all_rows[:3])
-    if len(all_rows) > 3:
-        body += f'<details><summary>其余 {len(all_rows)-3} 项</summary>{"".join(all_rows[3:])}</details>'
-    return body
+        return (f'<div class="wk-rule"><details><summary>{summary_label}（{total_cnt} 项）</summary>'
+                f'{"".join(sections)}</details></div>')
+    return f'<div class="wk-rule"><strong>{summary_label}</strong>{"".join(sections)}</div>'
 
 
 def _stock_history(history):
@@ -2554,9 +2897,10 @@ def _weekly_trend(pts, drawer):
     legend = "".join(f'<span><i style="color:{color}"></i>{name}</span>' for _, name, color in series)
     prev_by_date = {pts[i]["date"]: pts[i - 1] for i in range(1, len(pts))}
 
-    def _dline(label, val_str, *, sub="", cls="", badge=""):
+    def _dline(label, val_str, *, sub="", cls="", badge="", row_cls=""):
         sub_html = f"<small>{_escape(sub)}</small>" if sub else ""
-        return f'<div class="wk-line"><span>{_escape(label)}{badge}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
+        extra_cls = f" {row_cls}" if row_cls else ""
+        return f'<div class="wk-line{extra_cls}"><span>{_escape(label)}{badge}{sub_html}</span><b class="{cls}">{_escape(val_str)}</b></div>'
 
     def reading(point):
         raw_val = point[series[0][0]]
@@ -2566,45 +2910,83 @@ def _weekly_trend(pts, drawer):
                 f'<div class="wk-multi">{legend}<span>· {_escape(point["date"])}</span></div></div>')
         facts = point.get("insight", {})
         note = _week_context(point, drawer)
-        explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""
         prev = prev_by_date.get(point["date"])
         boundary = _week_boundary(point, drawer)
+        explanation = ""
         rows = []
-        if prev is not None and not boundary and point.get(change) is not None and raw_val is not None:
+
+        if drawer == 1 and prev is not None and point.get(change) is not None and raw_val is not None:
+            wow_nw = Decimal(str(point["wowNetWorthCny"]))
+            added, removed = _scope_change_items(point)
+            scope_delta = sum((Decimal(str(r["delta"])) for r in added + removed), ZERO)
+            same_scope_nw = wow_nw - scope_delta
+            if point.get("scopeChanged") and (added or removed):
+                explanation = (
+                    f'<div class="wk-scope-box"><strong>{_escape(note)}</strong>'
+                    f'<div>不含该新增项，其余账户变动 <b class="{_pnl(same_scope_nw)}">{_money(same_scope_nw, 2, signed=True)}</b></div></div>'
+                )
+            elif note:
+                explanation = f'<p class="wk-warning">{_escape(note)}</p>'
+
+            wow_pnl = Decimal(str(point.get("wowPnlCny") or 0))
+            prop_chg = Decimal(str(point["propertyCny"])) - Decimal(str(prev["propertyCny"]))
+            scope_debt = sum((Decimal(str(r["delta"])) for r in added + removed if r.get("kind") == "负债"), ZERO)
+            scope_prop = sum((Decimal(str(r["delta"])) for r in added + removed if r.get("kind") == "房产"), ZERO)
+            prop_like = prop_chg - scope_prop
+            debt_impact = -(Decimal(str(point["debtCny"])) - Decimal(str(prev["debtCny"]))) - scope_debt
+            cash_other = same_scope_nw - wow_pnl - prop_like - debt_impact
+
+            rows.append(_dline("投资盈亏", _money(wow_pnl, 2, signed=True), cls=_pnl(wow_pnl)))
+            if prop_like:
+                rows.append(_dline("房产估值变动", _money(prop_like, 2, signed=True)))
+            if debt_impact:
+                d_label = "负债减少" if debt_impact > 0 else "新增负债"
+                rows.append(_dline(d_label, _money(debt_impact, 2, signed=True)))
+
+            if abs(cash_other) >= Decimal("0.01"):
+                co = facts.get("cashOther") or {}
+                ext_cny = Decimal(str(co.get("externalFlowsCny") or 0))
+                bank_cny = Decimal(str(co.get("bankCashDeltaCny") or 0))
+                timing_cny = Decimal(str(co.get("snapshotTimingOffsetCny") or 0))
+                fx_rem = cash_other - ext_cny - bank_cny - timing_cny
+
+                sub_rows = []
+                if abs(bank_cny) >= Decimal("1"):
+                    b_sub = " · ".join(f'{d["label"]} {_wan_short(d["amountCny"], signed=True)}' for d in (co.get("bankCashDrivers") or ())[:2])
+                    sub_rows.append(_dline("银行活期变动", _money(bank_cny, 2, signed=True), sub=b_sub))
+                if abs(ext_cny) >= Decimal("1"):
+                    e_sub = " · ".join(f'{d["label"]} {_wan_short(d["amountCny"], signed=True)}' for d in (co.get("externalFlowDrivers") or ())[:3])
+                    sub_rows.append(_dline("跨户转账差额", _money(ext_cny, 2, signed=True), sub=e_sub))
+                if abs(timing_cny) >= Decimal("1"):
+                    t_names = "、".join(d["label"].split(" · ")[-1] for d in (co.get("snapshotTimingDrivers") or ())[:2])
+                    sub_rows.append(_dline("银行快照时间差", _money(timing_cny, 2, signed=True), sub=f"{t_names}总快照未同步当日盈亏"))
+                if abs(fx_rem) >= Decimal("1") or not sub_rows:
+                    sub_rows.append(_dline("汇兑与微调", _money(fx_rem, 2, signed=True)))
+
+                rows.append(
+                    f'<details class="wk-sub-fold"><summary>'
+                    f'<span class="wk-sub-lbl">现金、转账与汇兑</span>'
+                    f'<b>{_money(cash_other, 2, signed=True)}</b></summary>'
+                    f'<div class="wk-sub-body">{"".join(sub_rows)}</div></details>'
+                )
+
+            gaps = point.get("pendingGaps") or []
+            if gaps:
+                short_names = []
+                for g in gaps:
+                    t = _short_gap_target(g)
+                    if t and t not in short_names:
+                        short_names.append(t)
+                shown = "、".join(short_names[:2]) + (f"等 {len(short_names)} 项" if len(short_names) > 2 else "")
+                rows.append(
+                    f'<div class="wk-gap-note">{len(gaps)} 项余额未更新（{_escape(shown)}），沿用旧快照</div>'
+                )
+        elif prev is not None and not boundary and point.get(change) is not None and raw_val is not None:
+            explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""
             wow_pnl = Decimal(str(point.get("wowPnlCny") or 0))
             stocks_pnl_chg = Decimal(str(point.get("stocksPnlCny") or 0)) - Decimal(str(prev.get("stocksPnlCny") or 0))
             funds_pnl_chg = wow_pnl - stocks_pnl_chg
-            if drawer == 1:
-                wow_nw = Decimal(str(point["wowNetWorthCny"]))
-                prop_chg = Decimal(str(point["propertyCny"])) - Decimal(str(prev["propertyCny"]))
-                debt_impact = -(Decimal(str(point["debtCny"])) - Decimal(str(prev["debtCny"])))
-                cash_other = wow_nw - wow_pnl - prop_chg - debt_impact
-                rows.append(_dline("投资盈亏", _money(wow_pnl, 2, signed=True), cls=_pnl(wow_pnl)))
-                if prop_chg:
-                    rows.append(_dline("房产估值变动", _money(prop_chg, 2, signed=True)))
-                if debt_impact:
-                    d_label = "负债减少" if debt_impact > 0 else "新增负债"
-                    d_sub = "贷款本金归还，负债余额下降（对应还款支出见现金项）" if debt_impact > 0 else "负债余额增加"
-                    rows.append(_dline(d_label, _money(debt_impact, 2, signed=True), sub=d_sub))
-                gaps = point.get("pendingGaps") or []
-                if cash_other or gaps:
-                    if gaps:
-                        short_names = []
-                        for g in gaps:
-                            t = (g.get("target") or g.get("account") or "").split("（")[0].split("(")[0].strip()
-                            if t and t not in short_names:
-                                short_names.append(t)
-                        shown = "、".join(short_names[:2]) + (f" 等 {len(short_names)} 项" if len(short_names) > 2 else "")
-                        gap_badge = f'<span class="wk-gap-tag">{len(gaps)} 项余额待核对</span>'
-                        gap_sub = f"{shown}尚未更新，补录后自动校准" if shown else "部分活期或在途余额尚未更新，补录后自动校准"
-                    else:
-                        gap_badge = ""
-                        gap_sub = "外币汇兑、活期变动与核验校准"
-                    rows.append(_dline(
-                        "现金、汇率与其他", _money(cash_other, 2, signed=True),
-                        sub=gap_sub, badge=gap_badge,
-                    ))
-            elif drawer == 2:
+            if drawer == 2:
                 wow_inv = Decimal(str(point["wowInvestCny"]))
                 net_flow = wow_inv - wow_pnl
                 pnl_sub_parts = []
@@ -2629,8 +3011,10 @@ def _weekly_trend(pts, drawer):
                 stock_sub = f'主要：{"、".join(top_names)}' if top_names else ""
                 rows.append(_dline("股票盈亏", _money(stocks_pnl_chg, 2, signed=True), sub=stock_sub, cls=_pnl(stocks_pnl_chg)))
                 rows.append(_dline("基金理财盈亏", _money(funds_pnl_chg, 2, signed=True), cls=_pnl(funds_pnl_chg)))
-        elif prev is None:
-            rows.append(_dline("基期起点", "首周记录，次周起显示周度变动拆解"))
+        else:
+            explanation = f'<p class="wk-warning">{_escape(note)}</p>' if note else ""
+            if prev is None:
+                rows.append(_dline("基期起点", "首周记录，次周起显示周度变动拆解"))
         return head, explanation + "".join(rows) + _week_drivers(point, drawer, collapsed=True)
 
     cuts = [_week_boundary(p, drawer) for p in pts]
@@ -2670,6 +3054,68 @@ def _account_group(row, kinds):
             "wealth": "基金与理财", "fund_platform": "基金与理财"}.get(kind, "其他金融资产")
 
 
+def _balance_sheet_insights(payload, sc):
+    """Deterministic balance-sheet insight strip: liquidity buffer, leverage, equity risk, structure."""
+    ov = (payload.get("ownerViews") or {}).get(sc) or {}
+    net = float(ov.get("netWorthCny") or 0)
+    gross = float(ov.get("grossCny") or 0)
+    fin = float(ov.get("financialCny") or 0)
+    prop = float(ov.get("propertyCny") or 0)
+    debt = float(ov.get("debtCny") or 0)
+    home_eq = float(ov.get("homeEquityCny") or 0)
+    liquid = float((ov.get("cashCny") or 0) + (ov.get("mmfCny") or 0))
+
+    # Average monthly expense from recent complete months
+    complete_m = [
+        r for r in (payload.get("monthlyExpenses") or [])
+        if r["month"] < payload["asOf"][:7] and (r.get("expenseCny") or 0) > 0
+    ][:6]
+    avg_exp = (sum(r["expenseCny"] for r in complete_m) / len(complete_m)) if complete_m else 0.0
+    if avg_exp > 0 and liquid > 0:
+        months = liquid / avg_exp
+        buf_val = f"{months:.1f} 个月"
+        buf_sub = f"活钱 {_wan_short(liquid)} ÷ 月均支 {_wan_short(avg_exp)}"
+        buf_cls = "warn" if months < 6 else ""
+    else:
+        buf_val = _wan_short(liquid)
+        buf_sub = "活期现金与 T+0 货基"
+        buf_cls = ""
+
+    # Equity exposure (stock + broad index + sector/equity funds)
+    alloc_items = ((payload.get("allocByOwner") or {}).get(sc) or {}).get("items") or []
+    equity_cny = sum(
+        float(r.get("valueCny") or 0) for r in alloc_items
+        if r.get("label") in {"个股权益", "宽基指数", "行业主题权益", "多元基金", "行业基金", "多元/行业基金"}
+    )
+    eq_fin_pct = (equity_cny / fin * 100) if fin > 0 else 0.0
+    eq_nw_pct = (equity_cny / net * 100) if net > 0 else 0.0
+
+    # Property & leverage
+    prop_pct = (prop / gross * 100) if gross > 0 else 0.0
+    debt_pct = float(ov.get("debtRatioPct") or 0)
+
+    # Financial vs Home equity split of Net Worth
+    fin_nw_pct = (fin / net * 100) if net > 0 else 0.0
+    home_nw_pct = (home_eq / net * 100) if net > 0 else 0.0
+
+    cells = [
+        ("流动性安全垫", buf_val, buf_sub, buf_cls),
+        ("权益风险敞口", f"{eq_fin_pct:.1f}%", f"占净资产 {eq_nw_pct:.1f}% · {_wan_short(equity_cny)}", ""),
+        ("房产与负债比", f"{prop_pct:.1f}%", f"资产负债率 {debt_pct:.1f}% · 负债 {_wan_short(debt)}", "warn" if debt_pct >= 55 else ""),
+        ("净资产构成", f"金融 {fin_nw_pct:.0f}%", f"房产净值占 {home_nw_pct:.0f}%（{_wan_short(home_eq)}）" if prop > 0 else "全金融资产结构", ""),
+    ]
+    return (
+        '<div class="insight-strip">'
+        + "".join(
+            f'<div class="insight-cell"><p class="insight-k">{_escape(k)}</p>'
+            f'<p class="insight-v {cls}">{_escape(v)}</p>'
+            f'<p class="insight-s">{_escape(s)}</p></div>'
+            for k, v, s, cls in cells
+        )
+        + '</div>'
+    )
+
+
 def _household(payload, scopes, slug_map):
     members = {m["id"]: m["name"] for m in payload["members"]}
     summaries = []
@@ -2684,6 +3130,7 @@ def _household(payload, scopes, slug_map):
             if amount > 0:
                 bars.append(f'<i style="flex:{amount};background:var(--a-{color})"></i>')
             legend.append(f'<span><i style="background:var(--a-{color})"></i>{label} {_money(amount)}</span>')
+        insights = _balance_sheet_insights(payload, sc) if assets > 0 else ""
         summaries.append(f'''
           <div class="only-{slug}">
             <div class="bs-top">
@@ -2701,6 +3148,7 @@ def _household(payload, scopes, slug_map):
               <div><div class="k">总负债</div><div class="v">{_money(debts)}</div><div class="s">共 {m["debtCount"]} 项</div></div>
               <div><div class="k">资产负债率</div><div class="v">{ratio}</div><div class="s">房净 {_wan_short(m["homeEquityCny"])}</div></div>
             </div>
+            {insights}
           </div>''')
 
     groups = defaultdict(list)
@@ -2708,13 +3156,17 @@ def _household(payload, scopes, slug_map):
     for row in payload["householdAccounts"]:
         member = members.get(row["owner"], "家庭")
         basis, amount = row["basis"], row["amount_cny"]
-        status = "已核验" if row.get("verified") else "待核验"
+        verified = bool(row.get("verified"))
+        # No News Is Good News: normal verified rows stay silent; only unverified rows highlight in warn
+        secondary_status = "" if verified else '<span class="warn">待核验</span>'
         fields = [("账户", _text(row["account"]), row["account"]), ("口径", _text(basis), basis),
                   ("折合人民币", _money(amount, 2), amount), ("说明", _text(row["note"]), row["note"]),
-                  ("成员", _text(member)), ("核验状态", status)]
+                  ("成员", _text(member))]
+        if not verified:
+            fields.append(("核验状态", '<span class="warn">待核验</span>'))
         group = _account_group(row, payload.get("accountKinds", {}))
         groups[group].append(_dense_row(
-            member[:1], _text(row["account"]), _escape(f"{member} · {basis}"), _money(amount, 2), status, fields,
+            member[:1], _text(row["account"]), _escape(f"{member} · {basis}"), _money(amount, 2), secondary_status, fields,
             wide=(_text(member), _text(row["note"])), attrs=f' data-owner="{slug_map.get(row["owner"], "all")}"',
         ))
     order = ("银行与现金", "住房公积金", "证券账户", "基金与理财", "其他金融资产", "房产", "负债", "已登记零余额")
@@ -2728,80 +3180,334 @@ def _household(payload, scopes, slug_map):
         raw = (r["account"], r["date"], r["typeLabel"], r["amount"], r["amountCny"], r["verification"], r["note"], r["source"])
         original = _escape(f'{r["amount"]} {r["currency"]}')
         shown = [_text(v) for v in raw]
-        shown[3:6] = [original, _money(r["amountCny"], 2), _badge(r["verification"], r["verified"])]
-        fields = [(label, content, key) for (label, _), content, key in zip(snap_headers, shown, raw)]
+        shown[3:6] = [original, _money(r["amountCny"], 2), "" if r["verified"] else _badge(r["verification"], False)]
+        fields = [(label, content or "已核验", key) for (label, _), content, key in zip(snap_headers, shown, raw)]
         snapshots.append(_dense_row(r["typeLabel"][:1], shown[0], f"{shown[1]} · {shown[2]}",
                                     shown[4], shown[5], fields, wide=(shown[1], original)))
     raw_list = _dense_list("acct", (0, 1, 3, 4), "".join(snapshots), headers=snap_headers)
+    bs_tip = [("覆盖口径", line) for line in (payload.get("householdCoverage") or ()) if line]
     return _block("家庭资产负债表", "".join(summaries) + listing
                   + f'<details class="xp"><summary>原始快照明细 · {len(snapshots)} 条</summary>{raw_list}</details>',
-                  tip=" ".join(payload["householdCoverage"]))
+                  tip=bs_tip)
+
+
+def _short_product_name(product: str) -> tuple[str, str]:
+    """Split trailing parenthetical insurer name out of product title for scannable rows."""
+    s = str(product or "").strip()
+    m = re.search(r"[（(]([^（）()]{2,20})[）)]$", s)
+    if m and any(k in m.group(1) for k in ("人寿", "保险", "财险", "健康", "在线", "太平", "人保", "平安", "友邦", "众安", "合众", "大都会")):
+        return s[:m.start()].strip(), m.group(1).strip()
+    return s, ""
+
+
+def _short_coverage_line(category: str, coverage: str) -> str:
+    """Distill a 100-word policy clause into a crisp <=24-char scannable phrase."""
+    raw = str(coverage or "").strip()
+    if not raw:
+        return category
+    first = re.split(r"[；;。]", raw)[0].strip()
+    # Keep first 1-2 key benefit items separated by '+'
+    parts = [re.sub(r"[（(][^）)]{10,}[）)]", "", p).strip() for p in first.split("+")]
+    summary = " · ".join(p for p in parts[:2] if p)
+    if len(summary) > 26:
+        summary = summary[:25].rstrip("·、， ") + "…"
+    return f"{category} · {summary}" if summary and summary != category else category
+
+
+def _member_sort_rank(member_name: str, members: list[dict]) -> tuple[int, str]:
+    """Order core nuclear family first (self -> spouse -> child), then parents/in-laws."""
+    for idx, m in enumerate(members):
+        if member_name in (m.get("name"), m.get("id")):
+            return (idx, member_name)
+    if any(k in member_name for k in ("父亲", "母亲", "爸爸", "妈妈")):
+        return (50, member_name)
+    if any(k in member_name for k in ("岳父", "岳母", "公公", "婆婆")):
+        return (60, member_name)
+    # Unlisted nuclear member (e.g. child by full name) comes right after configured adults
+    return (20, member_name)
+
+
+def _policy_bucket(category: str) -> str:
+    c = str(category or "")
+    if any(k in c for k in ("重疾",)):
+        return "重疾"
+    if any(k in c for k in ("医疗", "惠民保", "团险")):
+        return "医疗"
+    if any(k in c for k in ("意外", "驾乘", "两全")):
+        return "意外"
+    if any(k in c for k in ("寿险", "年金", "养老")):
+        return "寿/年金"
+    return "其他"
 
 
 def _policies_block(payload, report_prefix, slug_map):
-    names = {member["id"]: member["name"] for member in payload["members"]}
-    coverage = "".join(
-        f'<li><strong>{_escape(names.get(member, member))}</strong>{_badge(f"生效 {count} 张" if count else "待补保单", count)}</li>'
-        for member, count in payload["policyCoverage"]
+    members_cfg = payload.get("members") or []
+    names = {member["id"]: member["name"] for member in members_cfg}
+    as_of_d = date.fromisoformat(payload["asOf"])
+
+    # Group policies by member with nuclear-family-first priority
+    groups = defaultdict(list)
+    for row in payload["policies"]:
+        groups[row["member"]].append(row)
+    ordered_members = sorted(
+        set(groups.keys()) | {m for m, _ in payload.get("policyCoverage", ())},
+        key=lambda m: _member_sort_rank(names.get(m, m), members_cfg),
     )
+
+    # 1. Top Compact Alerts (only overdue / <=90d upcoming / missing renewal)
     policy_alerts = [
         item for item in (payload.get("freshness") or {}).get("items", ())
         if item["category"] == "保险保障" and item["status"] in {"已过期", "待更新", "缺失"}
     ]
-    alert_html = ""
-    if policy_alerts:
-        lis = "".join(
-            f'<li><span class="badge {"badge-danger" if it["status"] == "已过期" else "badge-warn"}">{_escape(it["status"])}</span> '
-            f'{_escape(it["detail"])}</li>'
-            for it in policy_alerts
-        )
-        alert_html = (
-            f'<div class="policy-alert-box"><strong>续保与保障提醒（{len(policy_alerts)} 项）</strong>'
-            f'<ul>{lis}</ul></div>'
-        )
-    rows = (
-        (row, _plain_cells(row["member"], row["category"], row["product"], row["coverage"])
-         + [(_text(f'{row["annual_premium"]} {row["currency"]}' if row["annual_premium"] else ""),
-             row["annual_premium"])]
-         + _plain_cells(row["renewal_date"])
-         + [(_badge(row["status"], row["status"] == "生效"), row["status"])]
-         + _plain_cells(row["gap"], row["source"])
-         + [(_record_link("详情", row["detailPath"], report_prefix) if row["detailPath"] else _text(row.get("detail")), row["detailPath"] or row.get("detail"))])
-        for row in payload["policies"]
+    upcoming_90 = []
+    for row in payload["policies"]:
+        ren = row.get("renewal_date") or ""
+        if ren and row.get("status") == "生效":
+            try:
+                days = (date.fromisoformat(ren) - as_of_d).days
+                if 0 <= days <= 90:
+                    prod_short, _ = _short_product_name(row["product"])
+                    upcoming_90.append((days, row["member"], prod_short, ren, row.get("annual_premium")))
+            except ValueError:
+                pass
+    upcoming_90.sort()
+    alert_items = []
+    for it in policy_alerts:
+        cls = "badge-danger" if it["status"] == "已过期" else "badge-warn"
+        alert_items.append(f'<li><span class="badge {cls}">{_escape(it["status"])}</span> {_escape(it["detail"])}</li>')
+    if upcoming_90:
+        by_day = defaultdict(list)
+        for days, mem, prod, ren, prem in upcoming_90:
+            by_day[(days, ren)].append((mem, prod, decimal(prem or 0)))
+        for (days, ren), items_d in sorted(by_day.items()):
+            tot_p = sum((x[2] for x in items_d), ZERO)
+            sample = items_d[0][1]
+            prem_txt = f" · 合计 {_money(float(tot_p), 0)}" if tot_p > 0 else ""
+            alert_items.append(
+                f'<li><span class="badge badge-warn">{days} 天后续保</span> '
+                f'{_escape(ren[5:])} · {_escape(sample)}等 {len(items_d)} 张{prem_txt}</li>'
+            )
+    alert_html = (
+        f'<div class="policy-alert-box"><strong>近期续保与待补提醒（{len(alert_items)} 项）</strong>'
+        f'<ul>{"".join(alert_items)}</ul></div>'
+        if alert_items else ""
     )
-    headers = (("被保人", "text"), ("险种", "text"), ("产品", "text"), ("保障摘要", "text"),
-               ("年化保费", "number"), ("续保日", "text"), ("状态", "text"), ("保障缺口 / 备注", "text"),
-               ("来源", "text"), ("保单详情", "text"))
+
+    # 2. Family Coverage Radar Matrix (scannable in 5 seconds)
+    cols = ("医疗", "重疾", "意外", "寿/年金")
+    matrix_rows = []
+    for mem in ordered_members:
+        display_mem = names.get(mem, mem)
+        m_pols = [r for r in groups.get(mem, ()) if r.get("status") == "生效"]
+        m_prem = sum((decimal(r["annual_premium"]) for r in m_pols if r.get("annual_premium") and r.get("currency") == "CNY"), ZERO)
+        cells = []
+        for col in cols:
+            matched = [r for r in m_pols if _policy_bucket(r.get("category")) == col]
+            if not matched:
+                cells.append('<td class="cov-none">—</td>')
+            else:
+                # Distinguish full commercial coverage (●) vs basic/group/huiminbao-only (◐)
+                cats = " ".join(r.get("category", "") for r in matched)
+                is_basic_only = col == "医疗" and all(any(k in r.get("category", "") for k in ("惠民保", "团险")) for r in matched)
+                if is_basic_only:
+                    cells.append(f'<td class="cov-base" title="{_escape(cats)}">◐ 基础</td>')
+                else:
+                    cells.append(f'<td class="cov-ok" title="{_escape(cats)}">● {len(matched)}</td>')
+        matrix_rows.append(
+            f'<tr><td>{_escape(display_mem)}</td>{"".join(cells)}'
+            f'<td class="num">{_money(float(m_prem), 0) if m_prem > 0 else "—"}</td></tr>'
+        )
+    matrix_html = (
+        '<div class="cov-matrix-wrap"><table class="cov-matrix" aria-label="全家保障矩阵">'
+        '<thead><tr><th>成员</th><th>医疗</th><th>重疾</th><th>意外</th><th>寿/年金</th><th>年保费</th></tr></thead>'
+        f'<tbody>{"".join(matrix_rows)}</tbody></table></div>'
+        '<p class="note">● 商业保障已配 · ◐ 仅基础/团险/惠民保 · — 暂未配置（点击下方成员展开保单条款）</p>'
+    ) if matrix_rows else ""
+
+    # 3. Minimalist Policy Rows per Member (No News Is Good News: zero "生效" chips!)
+    headers = (("产品", "text"), ("险种", "text"), ("核心保障", "text"), ("续保日", "text"), ("年保费", "number"))
     active_count = sum(1 for row in payload["policies"] if row["status"] == "生效")
     total_prem = sum((decimal(row["annual_premium"]) for row in payload["policies"]
                       if row["status"] == "生效" and row.get("annual_premium") and row.get("currency") == "CNY"), ZERO)
-    meta = f'生效 {active_count} 张 · 年保费 {_money(float(total_prem), 0)}' if active_count else ""
-    cov_strip = f'<ul class="coverage-strip">{coverage}</ul>' if coverage else ""
-    groups = defaultdict(list)
-    for row, cells in rows:
-        fields = [(label, value, raw) for (label, _), (value, raw) in zip(headers, cells)]
-        renewal = row["renewal_date"]
-        hint = renewal or "续保日待补"
-        if renewal and row["status"] == "生效":
-            try:
-                days = (date.fromisoformat(renewal) - date.fromisoformat(payload["asOf"])).days
-                hint = f"{days} 天后续保" if days > 0 else ("今日续保" if days == 0 else f"已过续保日 {-days} 天")
-            except ValueError:
-                pass
-        title = (f'<span>{_text(row["product"])}</span>'
-                 f'<span class="chip-s">{_escape(row["status"])}</span>')
-        if row.get("annual_premium") and row["currency"] == "CNY":
-            premium = _money(decimal(row["annual_premium"]))
-        else:
-            premium = cells[4][0]
-        groups[row["member"]].append(_dense_row(
-            row["category"][:1], title, _escape(f'{row["category"]} · {row["coverage"]}'),
-            premium, _escape(hint), fields, wide=(cells[3][0], cells[5][0]),
-            attrs=f' data-owner="{slug_map.get(row["owner"], "all")}"',
-        ))
-    body = "".join(_group(names.get(member, member), "".join(cards)) for member, cards in groups.items())
-    return _block("家庭保单", alert_html + cov_strip
-                  + _dense_list("pol", (2, 3, 5, 4), body, headers=headers, grouped=True), meta=meta)
+    meta = f'有效 {active_count} 张 · 年保费 {_money(float(total_prem), 0)}' if active_count else ""
+
+    member_blocks = []
+    for mem in ordered_members:
+        m_pols = groups.get(mem, ())
+        if not m_pols:
+            continue
+        display_mem = names.get(mem, mem)
+        m_prem = sum((decimal(r["annual_premium"]) for r in m_pols if r.get("status") == "生效" and r.get("annual_premium") and r.get("currency") == "CNY"), ZERO)
+        is_core = _member_sort_rank(display_mem, members_cfg)[0] < 40
+        cards = []
+        for row in m_pols:
+            prod_short, insurer = _short_product_name(row["product"])
+            renewal = row["renewal_date"]
+            hint = ""
+            urgent_chip = ""
+            if row["status"] != "生效":
+                urgent_chip = f'<span class="chip-warn">{_escape(row["status"])}</span>'
+            if renewal and row["status"] == "生效":
+                try:
+                    days = (date.fromisoformat(renewal) - as_of_d).days
+                    if days < 0:
+                        urgent_chip = '<span class="chip-danger">已过期</span>'
+                        hint = f"已过 {-days} 天"
+                    elif days <= 60:
+                        urgent_chip = f'<span class="chip-warn">{days}天后续保</span>'
+                        hint = renewal[5:]
+                    elif days <= 365:
+                        hint = f"{renewal[5:]} 续保"
+                    else:
+                        hint = f"至 {renewal[:4]}"
+                except ValueError:
+                    hint = renewal
+            elif not renewal and row["status"] == "生效" and not any(k in row["category"] for k in ("团险",)):
+                hint = '<span class="warn">续保日待补</span>'
+
+            if row.get("annual_premium") and decimal(row["annual_premium"]) > 0:
+                premium = _money(decimal(row["annual_premium"])) if row["currency"] == "CNY" else _text(f'{row["annual_premium"]} {row["currency"]}')
+            else:
+                premium = '<span class="faint">已缴清/团险</span>' if any(k in row["category"] for k in ("团险", "两全", "年金")) else "—"
+
+            # Clean expanded detail fields (full coverage clause lives ONLY here!)
+            fields = [
+                ("完整产品名", _text(row["product"])),
+                ("保险公司", _text(insurer or "—")),
+                ("险种", _text(row["category"])),
+                ("续保/满期日", _text(renewal or "待补")),
+                ("保障摘要", _text(row["coverage"])),
+            ]
+            if row.get("gap"):
+                fields.append(("保障缺口 / 备注", _text(row["gap"])))
+            if row.get("detailPath"):
+                fields.append(("保单详情", _record_link("查看原文档 →", row["detailPath"], report_prefix)))
+            elif row.get("detail"):
+                fields.append(("保单详情", _text(row["detail"])))
+
+            short_cov = _short_coverage_line(row["category"], row["coverage"])
+            cards.append(_dense_row(
+                _policy_bucket(row["category"])[:1],
+                f'<span>{_escape(prod_short)}</span>{urgent_chip}',
+                _escape(short_cov),
+                premium,
+                hint,
+                fields,
+                wide=(_escape(row["category"]), _escape(renewal or "—")),
+                attrs=f' data-owner="{slug_map.get(row["owner"], "all")}"',
+            ))
+
+        prem_meta = f'{len(m_pols)} 张 · {_money(float(m_prem), 0)}/年' if m_prem > 0 else f'{len(m_pols)} 张'
+        open_attr = " open" if is_core else ""
+        member_blocks.append(
+            f'<details class="member-fold"{open_attr} data-owner="{slug_map.get(m_pols[0]["owner"], "all")}">'
+            f'<summary><span>{_escape(display_mem)}</span><span class="r">{_escape(prem_meta)}</span></summary>'
+            f'<div class="list has-g pol">{"".join(cards)}</div></details>'
+        )
+
+    return _block("家庭保险与保障", alert_html + matrix_html + "".join(member_blocks), meta=meta)
+
+
+def _cashflow_insights(payload):
+    """Deterministic cashflow insight card: savings trend, investable surplus, top category & outlier."""
+    k = payload["kpis"]
+    months = payload.get("monthlyExpenses") or []
+    complete = [r for r in months if r["month"] < payload["asOf"][:7] and (r.get("incomeCny") or 0) > 0][:6]
+    if not complete and not k["monthExpenseCount"]:
+        return ""
+    if complete:
+        n_m = len(complete)
+        avg_inc = sum(r["incomeCny"] for r in complete) / n_m
+        avg_exp = sum(r["expenseCny"] for r in complete) / n_m
+        avg_net = avg_inc - avg_exp
+        avg_rate = (avg_net / avg_inc * 100) if avg_inc > 0 else 0.0
+        annual_ammo = avg_net * 12
+        rate_val = f"{avg_rate:.1f}%"
+        rate_sub = f"近 {n_m} 完整月均 · 当月 {k['savingsRate']:.1f}%" if k["savingsRate"] is not None else f"近 {n_m} 完整月均"
+        ammo_val = _wan_short(annual_ammo, signed=True)
+        ammo_sub = f"月均结余 {_wan_short(avg_net, signed=True)} × 12 月"
+    else:
+        rate_val = f"{k['savingsRate']:.1f}%" if k["savingsRate"] is not None else "—"
+        rate_sub = "当月储蓄率"
+        ammo_val = _wan_short(k["monthNetCny"], signed=True)
+        ammo_sub = "当月收支结余"
+
+    exp_cats = [r for r in (payload.get("expenseCategories") or []) if r["type"] == "支出"]
+    tot_exp = sum(r["amountCny"] or 0 for r in exp_cats)
+    if exp_cats and tot_exp > 0:
+        top1 = exp_cats[0]
+        top3_pct = sum(r["amountCny"] or 0 for r in exp_cats[:3]) / tot_exp * 100
+        cat_val = f"{top1['category']} {top1['amountCny'] / tot_exp * 100:.0f}%"
+        cat_sub = f"当月前 3 大类合计占 {top3_pct:.0f}%"
+    else:
+        cat_val, cat_sub = "—", "暂无当月支出分类"
+
+    cur_m = payload["asOf"][:7]
+    cur_exp_rows = [r for r in (payload.get("expenseRows") or []) if r["month"] == cur_m and r["type"] == "expense" and r.get("amountCny")]
+    if cur_exp_rows:
+        biggest = max(cur_exp_rows, key=lambda r: r["amountCny"])
+        big_val = _money(biggest["amountCny"], 0)
+        big_sub = f"{biggest['date'][5:]} · {(biggest.get('note') or biggest['category'])[:14]}"
+    else:
+        big_val, big_sub = "—", "当月暂无大额单笔"
+
+    cells = [
+        ("储蓄率趋势", rate_val, rate_sub, ""),
+        ("年化可投资增量", ammo_val, ammo_sub, _pnl(annual_ammo if complete else k["monthNetCny"])),
+        ("头号支出大类", cat_val, cat_sub, ""),
+        ("当月最大单笔", big_val, big_sub, ""),
+    ]
+    return _block(
+        "收支洞察",
+        '<div class="insight-strip" style="margin-top:2px;border-top:0;padding-top:4px">'
+        + "".join(
+            f'<div class="insight-cell"><p class="insight-k">{_escape(lbl)}</p>'
+            f'<p class="insight-v {cls}">{_escape(val)}</p>'
+            f'<p class="insight-s">{_escape(sub)}</p></div>'
+            for lbl, val, sub, cls in cells
+        )
+        + '</div>',
+    )
+
+
+def _ledger_insights(payload):
+    """Deterministic trading behavior & friction cost insight card for the 流水与分红 sub-view."""
+    trades = payload.get("allTrades") or []
+    flows = payload.get("allFlows") or []
+    if not trades and not flows:
+        return ""
+    buys = sum(1 for t in trades if "买" in t["side"])
+    sells = sum(1 for t in trades if "卖" in t["side"])
+    perf = payload.get("performance") or {}
+    buckets = (perf.get("attribution") or {}).get("pnl_buckets") or {}
+    fees_cny = buckets.get("显性交易税费_CNY")
+    div_cny = buckets.get("股息净收入_CNY")
+    audit = payload.get("audit") or {}
+    net_in = (audit.get("去重净投入汇总") or {}).get("去重累计净投入_CNY")
+    accounts = audit.get("账户资金守恒") or []
+    ok_acct = sum(1 for r in accounts if r["status"] == "已平账")
+    all_balanced = bool(accounts) and ok_acct == len(accounts) and not (audit.get("未配对疑似划转") or [])
+    pending_div = sum(1 for e in (payload.get("corporateEvents") or []) if e.get("status") != "reconciled")
+
+    cells = [
+        ("成交节奏", f"{len(trades)} 笔", f"买入 {buys} 笔 · 卖出 {sells} 笔", ""),
+        ("显性交易摩擦", _money(abs(fees_cny), 0) if fees_cny is not None else "—", "全周期手续费与交易税费", "warn" if fees_cny and abs(fees_cny) > 5000 else ""),
+        ("累计股息净收", _money(div_cny, 0, signed=True) if div_cny is not None else "—", f"另有 {pending_div} 笔待除息/待到账" if pending_div else "已计入累计投资损益", _pnl(div_cny)),
+        ("外部去重净投入", _wan_short(net_in) if net_in is not None else "—",
+         "资金守恒全部平账" if all_balanced else f"平账 {ok_acct}/{len(accounts)}，请查下方自检",
+         "" if all_balanced or not accounts else "warn"),
+    ]
+    return _block(
+        "交易与资金洞察",
+        '<div class="insight-strip" style="margin-top:2px;border-top:0;padding-top:4px">'
+        + "".join(
+            f'<div class="insight-cell"><p class="insight-k">{_escape(lbl)}</p>'
+            f'<p class="insight-v {cls}">{_escape(val)}</p>'
+            f'<p class="insight-s">{_escape(sub)}</p></div>'
+            for lbl, val, sub, cls in cells
+        )
+        + '</div>',
+    )
 
 
 def _monthly_expenses_block(payload, prefix):
@@ -2948,7 +3654,7 @@ def _full_ledgers_block(payload, report_prefix):
             raw = [r["date"], r["account"], asset, action, amount, r["verification"], r["note"]]
             shown = [_text(v) for v in raw]
             shown[4] = f"{_shares_str(amount)} {currency}"
-            shown[5] = _badge(r["verification"], r["verified"])
+            shown[5] = '<span class="faint">已核验</span>' if r["verified"] else _badge(r["verification"], False)
             fields = [(label, value, key) for (label, _), value, key in zip(headers, shown, raw)]
             value = f"{_fmt(amount)}<small>{currency}</small>"
             title = _text(asset)
@@ -3054,7 +3760,7 @@ def _audit_block(payload):
         + '<h3 class="sub-head">账户内现金守恒校验</h3>'
         + _table(("账户与币种", "比对口径", "快照日", "账本推算", "实盘快照", "差额", "状态", "备注"), cons_rows)
         + '<h3 class="sub-head">跨账户资金划转配对校验</h3>'
-        + _table(("划转组", "双向流水明细", "同币轧差", "状态"), xfer_rows),
+        + _table(("划转组", "双向流水明细", "同币净差", "状态"), xfer_rows),
     )
 
 
@@ -3535,16 +4241,17 @@ def _analyses(payload):
     return _block("最近专题分析", "".join(notes)) if notes else ""
 
 
-def _holdings_panel(payload, scopes, slug_map, caution):
+def _holdings_panel(payload, scopes, slug_map, caution, report_prefix):
     k = payload["kpis"]
     ov = payload["ownerViews"]
     stock_owners = [sc for sc, _, _, _ in scopes if sc != "all" and (ov[sc]["stocksCny"] or 0) > 0]
     owner = f' data-owner="{slug_map[stock_owners[0]]}"' if len(stock_owners) == 1 else ""
-    panel = _allocation(payload, scopes) if payload["householdAllocation"] or payload["markets"] or payload["householdAccounts"] else ""
+
+    # Sub-view 1: 持仓与分析 (Exact user order: 配置 -> 证券持仓 -> 基金理财 -> 深度分析)
+    main_view = _allocation(payload, scopes) if payload["householdAllocation"] or payload["markets"] or payload["householdAccounts"] else ""
     if not payload["hasSecurities"]:
-        panel += _empty_module("证券与基金持仓", "汇总股票/ETF、场外基金、银行理财与黄金积存，查看配置与盈亏。",
-                               "帮我把券商或基金持仓截图导进 Open WealthOS")
-    securities = ""
+        main_view += _empty_module("证券与基金持仓", "汇总股票/ETF、场外基金、银行理财与黄金积存，查看配置与盈亏。",
+                                   "帮我把券商或基金持仓截图导进 Open WealthOS")
     if payload["activeHoldings"] or payload["accountHoldings"] or payload["closedHoldings"]:
         holdings = "".join(_holding_views(payload[key], scope, slug_map) for key, scope in (
             ("activeHoldings", "active"), ("accountHoldings", "account"), ("closedHoldings", "closed")
@@ -3553,14 +4260,63 @@ def _holdings_panel(payload, scopes, slug_map, caution):
         active_label = "按成交" if snapshot_only else f'在持 ({k["activeCount"]})'
         controls = _seg(2, {"sc-active": active_label, "sc-closed": f'已清仓 ({k["closedCount"]})'})
         meta = "快照持仓" if snapshot_only else _money(k["holdingsCny"])
-        securities = f'<div{owner}>{_block("证券持仓", holdings, controls, meta=meta)}</div>'
-    funds = _funds_and_bonds_block(payload, scopes, slug_map)
-    panel += f'<div class="cols-2">{securities}{funds}</div>' if securities and funds else securities + funds
+        active_cnt = k["activeCount"]
+        main_view += f'<div{owner}>{_block_fold("证券持仓", holdings, controls, meta=meta, is_open=True, hint=f"{active_cnt} 只")}</div>'
+    main_view += _funds_and_bonds_block(payload, scopes, slug_map)
+
+    # Deep analysis directly visible (no buried outer collapse); low-frequency big tables stay collapsed inside!
     if payload["hasSecurities"] or payload["hasFlows"] or payload["closedHoldings"] or payload["fundAndBondItems"]:
-        analytics = caution + _concentration_block(payload) + _performance_block(payload) + _attribution_and_benchmark_block(payload)
-        panel += (f'<details class="ledger-expand"{owner}>'
-                  f'<summary>展开深度分析（重仓集中度 · 历年 XIRR · 收益归因）</summary>{analytics}</details>')
-    return panel + _analyses(payload)
+        analytics = caution + _performance_block(payload) + _attribution_and_benchmark_block(payload) + _concentration_block(payload)
+        if analytics.strip():
+            main_view += f'<div{owner}>{analytics}</div>'
+
+    # Sub-view 2: 流水与分红 (Transaction insights + trade/cash ledger + dividend tracking)
+    ledger_view = ""
+    if payload["hasFlows"]:
+        ledger_view += _ledger_insights(payload) + _full_ledgers_block(payload, report_prefix)
+    else:
+        ledger_view += _empty_module("成交与资金流水", "导入结单或出入金记录，核算 XIRR 年化收益、对比宽基并核对资金。",
+                                     "帮我导入券商成交或出入金流水，解锁收益与宽基对比")
+    if payload["hasFlows"] or payload["corporateEvents"]:
+        ledger_view += _event_block(payload)
+
+    # Sub-view 3: 决策与专题 (Investment thesis cards + research notes)
+    plans_view = ""
+    if payload["hasFlows"] or payload["plans"]:
+        plans_view += _plans_block(payload, report_prefix)
+    plans_view += _analyses(payload)
+    if not plans_view.strip():
+        plans_view = _block("投资决策与专题", _notice("暂无投资决策卡或专题分析。"))
+
+    sub_nav = f'<div class="sub-nav-wrap">{_seg(4)}</div>'
+    return (
+        sub_nav
+        + f'<div class="invscope invscope-main">{main_view}</div>'
+        + f'<div class="invscope invscope-ledger">{ledger_view}</div>'
+        + f'<div class="invscope invscope-plans">{plans_view}</div>'
+    )
+
+
+def _system_check_footer(payload):
+    """Quietly house data freshness, cash conservation audit, and holding checks (No News Is Good News)."""
+    blocks = []
+    fresh_html = _freshness_block(payload)
+    if fresh_html:
+        blocks.append(fresh_html)
+    if payload["hasFlows"] or payload["householdAccounts"] or payload["reconciliation"]["pdfTotal"]:
+        blocks.append(_self_check_block(payload))
+    if not blocks:
+        return ""
+    fresh_items = (payload.get("freshness") or {}).get("items") or ()
+    fresh_warn = sum(1 for it in fresh_items if it.get("status") in {"已过期", "缺失", "待更新"})
+    audit_anoms = (payload.get("audit") or {}).get("异常项") or {}
+    audit_cnt = sum(len(v or ()) for v in audit_anoms.values())
+    total_warn = fresh_warn + audit_cnt
+    if total_warn:
+        title = f'账本健康与自检 <span class="chip-warn">需关注 {total_warn} 项</span>'
+    else:
+        title = "账本健康与自检"
+    return f'<details class="system-check-footer"><summary><span>{title}</span></summary>{"".join(blocks)}</details>'
 
 
 def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_prefix: str = "", archive_prefix: str | None = None) -> str:
@@ -3576,7 +4332,6 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     owner_choices = tuple((radio_id, label) for _, label, radio_id, _ in scopes)
     all_groups = (*STATIC_GROUPS, ("owner", "成员视角", owner_choices))
     state_css = _build_state_css(scopes)
-    # Screenshot-only positions live in the per-account table, not the merged trade ledger.
     defaults = {group: choices[0][0] for group, _, choices in all_groups}
     if payload["accountHoldings"] and not payload["activeHoldings"]:
         defaults["scope"] = "sc-account"
@@ -3598,24 +4353,18 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
                       _empty_module("家庭保单", "按成员梳理全家保障，汇总年缴保费，查看续保到期提醒。",
                                     "帮我把家里现有的保单录进 Open WealthOS"))
     archive_base = report_prefix if archive_prefix is None else archive_prefix
-    statements = (_monthly_expenses_block(payload, archive_base) + _expense_ledger_block(payload) if payload["hasExpenses"] else
-                  _empty_module("日常收支记账", "查看本月收支结余、分类占比、月度趋势与现金安全垫。",
-                                "帮我记一笔日常收支，并更新家庭财务看板"))
+    statements = (
+        _cashflow_insights(payload) + _monthly_expenses_block(payload, archive_base) + _expense_ledger_block(payload)
+        if payload["hasExpenses"] else
+        _empty_module("日常收支记账", "查看本月收支结余、分类占比、月度趋势与现金安全垫。",
+                      "帮我记一笔日常收支，并更新家庭财务看板")
+    )
     statements += _period_archives_block(payload, archive_base)
-    flow_panel = (_full_ledgers_block(payload, report_prefix) if payload["hasFlows"] else
-                  _empty_module("成交与资金流水", "导入结单或出入金记录，核算 XIRR 年化收益、对比宽基并核对资金。",
-                                "帮我导入券商成交或出入金流水，解锁收益与宽基对比"))
-    if payload["hasFlows"] or payload["corporateEvents"]:
-        flow_panel += _event_block(payload)
-    if payload["hasFlows"] or payload["plans"]:
-        flow_panel += _plans_block(payload, report_prefix)
-    flow_panel += _freshness_block(payload)
-    if payload["hasFlows"] or payload["householdAccounts"] or payload["reconciliation"]["pdfTotal"]:
-        flow_panel += _self_check_block(payload)
     issues = (payload.get("audit") or {}).get("异常项", {}).get("统一审计", [])
     degraded = any(r["code"] in {"A01", "A02", "A04", "A05"} for r in issues)
     caution = _notice("净值或收益归因未通过审计，XIRR 与收益归因待核验。") if degraded else ""
     attention = _attention_banner(payload, caution)
+    sys_check = _system_check_footer(payload)
     body_class = "inline-thread" if inline_thread else "standalone"
     return f'''<!doctype html>
 <html lang="zh-CN">
@@ -3638,12 +4387,11 @@ def render_dashboard_html(payload: dict, *, inline_thread: bool = False, report_
     {_kpi_drawers(payload, scopes)}
     {attention}
     <nav aria-label="看板视图">{tabs}</nav>
-    <section class="panel panel-1">{_holdings_panel(payload, scopes, slug_map, caution)}</section>
+    <section class="panel panel-1">{_holdings_panel(payload, scopes, slug_map, caution, report_prefix)}</section>
     <section class="panel panel-2">{statements}</section>
     <section class="panel panel-3">{policies_panel}</section>
-    <section class="panel panel-4">{flow_panel}</section>
-    <section class="panel panel-5">{household}{gaps}</section>
-    {update_hint}<footer class="dashboard-footer">{_escape(footer)}</footer>
+    <section class="panel panel-4">{household}{gaps}</section>
+    {sys_check}{update_hint}<footer class="dashboard-footer">{_escape(footer)}</footer>
   </main>
 </div>
 {VIEW_SCRIPT}{DASHBOARD_SCRIPT}{COPY_SCRIPT if has_empty else ""}

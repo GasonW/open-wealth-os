@@ -94,7 +94,7 @@ class Regressions(unittest.TestCase):
             "owner-switch",
             "大类资产穿透配置",
             "直接持仓重仓集中度",
-            "历年收益率（XIRR）",
+            "金融投资绩效（XIRR）",
             "收益归因",
             "全历史盈利 Top 5 标的",
             "净资产构成明细",
@@ -286,7 +286,8 @@ class Regressions(unittest.TestCase):
         d1_scope = _weekly_trend(pts, 1)
         d2_scope = _weekly_trend(pts, 2)
         d3_scope = _weekly_trend(pts, 3)
-        self.assertIn("本周纳入1 个账户", d1_scope)
+        self.assertIn("新增账户记录 新现金户（+¥12,000）", d1_scope)
+        self.assertIn("其余账户变动", d1_scope)
         self.assertNotIn("统计口径变化", d2_scope)
         self.assertIn("市场盈亏", d2_scope)
         self.assertNotIn("统计口径变化", d3_scope)

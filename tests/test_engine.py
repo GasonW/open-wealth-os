@@ -214,7 +214,8 @@ class Engine(unittest.TestCase):
         self.assertIn("+1,000.00", summary["金融资产周环比"])
         html = _weekly_trend(pts, 1)
         self.assertIn("近期 3 周", html)
-        self.assertIn("本周纳入房产、负债", html)
+        self.assertIn("新增账户记录", html)
+        self.assertIn("其余账户变动", html)
         self.assertIn("账面差额 <b class=\"\">+¥500,000.00", html)
         self.assertIn("A &lt;test&gt;", html)
         self.assertNotIn("A <test>", html)
@@ -250,7 +251,7 @@ class Engine(unittest.TestCase):
         prov_pts = weekly_household_series(Store(self.root), END, explain=True)["points"]
         self.assertEqual(len(prov_pts[-1]["pendingGaps"]), 1)
         prov_html = _weekly_trend(prov_pts, 1)
-        self.assertIn("1 项余额待核对", prov_html)
+        self.assertIn("1 项余额未更新", prov_html)
         self.assertIn("暂估 <b class=\"\">+¥2,000.00</b>", prov_html)
         self.assertIn('stroke-dasharray="5 4"', prov_html)
         # Account breakdown surfaces pending gaps inline and appends zero-delta accounts as 未更新.
@@ -408,7 +409,7 @@ class Engine(unittest.TestCase):
         self.assertIn("持仓 10,000 → 4,000", markup)
         self.assertIn("卖出后的现金可能未计入", markup)
         self.assertIn("异常波动", markup)
-        self.assertIn('stroke="#ef4444"', markup)
+        self.assertIn('stroke="#B93829"', markup)
 
     def test_workspace_precedence(self):
         with patch("pathlib.Path.cwd", return_value=self.root / "ledger"), patch("pathlib.Path.home", return_value=self.root):

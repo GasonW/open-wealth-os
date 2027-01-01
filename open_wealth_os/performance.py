@@ -153,6 +153,79 @@ def _dietz(begin, pnl, flows, start, end):
     return float(pnl / capital) if capital > ZERO else None
 
 
+# ChinaBond 10-Year Government Bond annualized yield quarterly reference curve (%).
+# Workspaces may extend/override via config/cashflow_policy -> "cn10y_yields": [["YYYY-MM-DD", rate_pct], ...].
+CN10Y_QUARTERLY_YIELDS: tuple[tuple[str, float], ...] = (
+    ("2020-01-01", 2.95), ("2020-04-01", 2.75), ("2020-07-01", 3.02), ("2020-10-01", 3.22),
+    ("2021-01-01", 3.20), ("2021-04-01", 3.12), ("2021-07-01", 2.90), ("2021-10-01", 2.84),
+    ("2022-01-01", 2.78), ("2022-04-01", 2.78), ("2022-07-01", 2.70), ("2022-10-01", 2.80),
+    ("2023-01-01", 2.87), ("2023-04-01", 2.70), ("2023-07-01", 2.62), ("2023-10-01", 2.64),
+    ("2024-01-01", 2.40), ("2024-04-01", 2.28), ("2024-07-01", 2.15), ("2024-10-01", 1.92),
+    ("2025-01-01", 1.75), ("2025-04-01", 1.70), ("2025-07-01", 1.72), ("2025-10-01", 1.80),
+    ("2026-01-01", 1.65), ("2026-04-01", 1.60), ("2026-07-01", 1.60), ("2026-10-01", 1.55),
+)
+
+
+def _cn10y_benchmark(stock_flows, stock_missing, through: date, stock: dict, custom_yields=None) -> dict | None:
+    """Compute dollar-matched compound return of China 10-Year Treasury using quarterly/monthly yield steps."""
+    if not stock_flows or stock_missing:
+        return None
+    merged = {d: float(r) for d, r in CN10Y_QUARTERLY_YIELDS}
+    for item in (custom_yields or ()):
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            merged[str(item[0])] = float(item[1])
+    curve = sorted((date.fromisoformat(d), r / 100.0) for d, r in merged.items())
+    if not curve:
+        return None
+
+    def compound(amount: Decimal, start_d: date, end_d: date) -> Decimal:
+        if start_d >= end_d or not amount:
+            return amount
+        factor = 1.0
+        cur = start_d
+        for idx, (seg_start, rate) in enumerate(curve):
+            seg_end = curve[idx + 1][0] if idx + 1 < len(curve) else end_d
+            if seg_end <= cur:
+                continue
+            if seg_start > end_d:
+                break
+            lo = max(cur, seg_start) if idx > 0 else cur
+            hi = min(end_d, seg_end)
+            if hi > lo:
+                factor *= (1.0 + rate) ** ((hi - lo).days / 365.0)
+                cur = hi
+            if cur >= end_d:
+                break
+        if cur < end_d:
+            factor *= (1.0 + curve[-1][1]) ** ((end_d - cur).days / 365.0)
+        return amount * Decimal(str(factor))
+
+    net = sum((amt for _, amt in stock_flows), ZERO)
+    nav = sum((compound(amt, day, through) for day, amt in stock_flows), ZERO)
+    summary = _summary(stock_flows, net, nav, through)
+    if summary.get("xirr") is None:
+        return None
+    diff = _difference(
+        decimal(stock["total_pnl_cny"]) if stock.get("total_pnl_cny") is not None else None,
+        decimal(summary["total_pnl_cny"]) if summary.get("total_pnl_cny") is not None else None,
+    )
+    latest_d = max(d for d, _ in curve if d <= through)
+    q_num = (latest_d.month - 1) // 3 + 1
+    return {
+        "label": "中国 10 年期国债",
+        **summary,
+        "years": [],
+        "alpha": (stock["xirr"] - summary["xirr"]) if stock.get("xirr") is not None else None,
+        "excess_pnl_cny": _money(diff),
+        "quote_date": f"{latest_d.year}-Q{q_num}",
+        "expected_date": f"{latest_d.year}-Q{q_num}",
+        "verification": "中债季度参考",
+        "quote_note": "中债 10 年期国债季度收益率",
+        "quote_usable": True,
+        "is_rate_baseline": True,
+    }
+
+
 def benchmark_comparison(quotes, stock_flows, stock_missing, market, through, years, stock, enabled=None):
     history = defaultdict(list)
     for row in quotes:
@@ -389,6 +462,7 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
     first = min((day for day, _ in stock_flows + fund_flows + stock_missing), default=None)
     years, annual_pnls, cumulative_pnls = [], [], []
     begin, start = ZERO, first
+    prev_fund_nav: Decimal | None = ZERO
     stock_nav = stock_net = ZERO
     calendar_years = range(first.year, through_day.year + 1) if first else ()
     for year in calendar_years:
@@ -443,6 +517,14 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
                 for v in f_vals
             ):
                 fund_year_nav = sum((v.effective_nav_cny for v in f_vals), ZERO)
+        combined_end_nav = (stock_nav + fund_year_nav) if (stock_nav is not None and fund_year_nav is not None) else None
+        combined_dietz = None
+        combined_pnl = None
+        if combined_end_nav is not None and begin is not None and prev_fund_nav is not None and net is not None:
+            combined_begin = begin + prev_fund_nav
+            annual_fund_flows = [(day, amount) for day, amount in fund_flows if day.year == year]
+            combined_pnl = _difference(combined_end_nav, combined_begin, net + fund)
+            combined_dietz = _dietz(combined_begin, combined_pnl, sorted(annual_flows + annual_fund_flows), start, end)
         years.append({
             "year": year, "period_label": label, "end_date": end.isoformat(),
             "begin_nav_cny": _money(begin), "stock_net_inflow_cny": _money(net),
@@ -450,13 +532,19 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
             "pnl_cny": _money(pnl), "avg_capital_cny": _money(avg),
             "dietz_return": _dietz(begin, pnl, annual_flows, start, end),
             "cum_stock_inflow_cny": _money(stock_net),
-            **({} if legacy_schema else {"cum_fund_inflow_cny": _money(fund_cum_net),
-                                        "fund_end_nav_cny": _money(fund_year_nav)}),
+            **({} if legacy_schema else {
+                "cum_fund_inflow_cny": _money(fund_cum_net),
+                "fund_end_nav_cny": _money(fund_year_nav),
+                "combined_end_nav_cny": _money(combined_end_nav),
+                "combined_pnl_cny": _money(combined_pnl),
+                "combined_dietz_return": combined_dietz,
+            }),
             "cum_xirr": _portfolio_xirr(cum_flows, stock_nav, end, 90) if covered else None,
             "missing_prices": sorted(missing_prices), "missing_fx": sorted(missing_fx | missing_annual),
             "stock_snapshot_dates": snapshot_dates,
         })
         begin, start = stock_nav, end
+        prev_fund_nav = fund_year_nav if fund_cum_net is not None else ZERO
 
     if not years:
         stock_nav, _, _, _ = _stock_nav(store, stocks, trades, actions, flows, snapshots, market, through_day, through_day, values=current)
@@ -516,12 +604,18 @@ def annual_performance(store, trades, actions, flows, snapshots, market, through
                         estimated=any(x["data_status"] == "estimated" for x in (stock, fund)) or bool(open_portfolio_gaps),
                         flow_coverage=combined_flow_coverage)
     stock_start = min((day for day, _ in stock_flows + stock_missing), default=None)
+    benchmarks_map = benchmark_comparison(
+        store.read("benchmark_quotes"), stock_flows, stock_missing, market, through_day, years, stock, store.settings["benchmarks"],
+    ) if stock["data_status"] != "insufficient_data" else {}
+    if not legacy_schema and stock["data_status"] != "insufficient_data":
+        custom_cn10y = (store.config("cashflow_policy") or {}).get("cn10y_yields")
+        cn10y = _cn10y_benchmark(stock_flows, stock_missing, through_day, stock, custom_yields=custom_cn10y)
+        if cn10y:
+            benchmarks_map["CN10Y"] = cn10y
     result = {
         "through": through, "years": years, "data_status": combined["data_status"], "reason": combined["reason"],
         "summaries": {"股票": stock, "基金": fund, "全家庭合并": combined},
-        "benchmarks": benchmark_comparison(
-            store.read("benchmark_quotes"), stock_flows, stock_missing, market, through_day, years, stock, store.settings["benchmarks"],
-        ) if stock["data_status"] != "insufficient_data" else {},
+        "benchmarks": benchmarks_map,
         "attribution": return_attribution(
             store, trades, actions, flows, snapshots, market, through_day, years, stock, stock_start,
         ),
@@ -552,13 +646,21 @@ def performance_report(store, trades, actions, flows, snapshots, market, through
     health = benchmark_health(store, through)
     for group in (report, report.get("portfolio", {})):
         for key, item in group.get("benchmarks", {}).items():
+            if key not in health:
+                continue
             check = health[key]
             item.update(quote_date=check["latest_date"], expected_date=check["expected"],
                         verification=check["verification"], quote_note=check["detail"], quote_usable=check["usable"])
             if check["usable"]:
                 continue
-            item.update(data_status="insufficient_data", reason=check["detail"],
-                        xirr=None, alpha=None, excess_pnl_cny=None, total_pnl_cny=None, end_nav_cny=None)
+            item.update(
+                reference_xirr=item.get("xirr"),
+                reference_alpha=item.get("alpha"),
+                reference_total_pnl_cny=item.get("total_pnl_cny"),
+                reference_excess_pnl_cny=item.get("excess_pnl_cny"),
+                data_status="insufficient_data", reason=check["detail"],
+                xirr=None, alpha=None, excess_pnl_cny=None, total_pnl_cny=None, end_nav_cny=None,
+            )
             for year in item["years"]:
                 if year["end_date"] == str(through):
                     year.update(end_nav_cny=None, pnl_cny=None, dietz_return=None)
